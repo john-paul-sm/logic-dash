@@ -1,0 +1,11 @@
+# TUL PYNQ-Z2, J11 HDMI OUT. Paired N pins are fixed by the package.
+set_property -dict {PACKAGE_PIN H16 IOSTANDARD LVCMOS33} [get_ports sysclk]
+create_clock -name sysclk -period 8.000 [get_ports sysclk]
+set_property -dict {PACKAGE_PIN D19 IOSTANDARD LVCMOS33} [get_ports {btn[0]}]
+set_property -dict {PACKAGE_PIN D20 IOSTANDARD LVCMOS33} [get_ports {btn[1]}]
+set_false_path -from [get_ports {btn[*]}] -to [get_cells -hier -filter {NAME =~ */sync_ff_reg[0]}]
+set_property IOSTANDARD TMDS_33 [get_ports {hdmi_*}]
+set_property PACKAGE_PIN L16 [get_ports hdmi_clk_p]
+set_property PACKAGE_PIN K17 [get_ports {hdmi_d_p[0]}]
+set_property PACKAGE_PIN K19 [get_ports {hdmi_d_p[1]}]
+set_property PACKAGE_PIN J18 [get_ports {hdmi_d_p[2]}]

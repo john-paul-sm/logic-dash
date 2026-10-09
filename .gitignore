@@ -1,0 +1,23 @@
+# Local build products, including captures and implementation reports
+/build/
+
+# Vivado projects generated outside the default build directory
+.Xil/
+*.xpr
+*.cache/
+*.gen/
+*.hw/
+*.ip_user_files/
+*.runs/
+*.sim/
+*.bit
+*.dcp
+*.rpt
+
+# Vivado and XSim working files
+*.jou
+*.log
+*.str
+*.wdb
+*.pb
+xsim.dir/
