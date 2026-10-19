@@ -1,8 +1,10 @@
 module dash_renderer (
     input logic clk,
-    input logic [9:0] x, y,
+    input logic [9:0] x,
+    input logic [9:0] y,
     input dash_pkg::world_t player_x,
-    input logic [8:0] player_y, trail_y,
+    input logic [8:0] player_y,
+    input logic [8:0] trail_y,
     input dash_pkg::mode_t mode,
     input dash_pkg::state_t state,
     input dash_pkg::fixed_t velocity,
@@ -21,9 +23,22 @@ module dash_renderer (
     assign dx = $signed({1'b0,x}) - 11'(PLAYER_X);
     assign dy = $signed({1'b0,y}) - $signed({2'b00,player_y});
     logic body, detail, ink;
-    dash_sprite sprite (.dx(dx[5:0]), .dy(dy[5:0]), .mode, .velocity,
-                        .angle(cube_angle), .body, .detail);
-    dash_text letters (.x, .y, .state, .mode, .ink);
+    dash_sprite sprite (
+        .dx(dx[5:0]),
+        .dy(dy[5:0]),
+        .mode,
+        .velocity,
+        .angle(cube_angle),
+        .body,
+        .detail
+    );
+    dash_text letters (
+        .x,
+        .y,
+        .state,
+        .mode,
+        .ink
+    );
 
     logic [9:0] distant_x, ridge;
     assign distant_x = x + progress[11:2];

@@ -1,5 +1,7 @@
 module tmds_encoder (
-    input logic clk, rst, active,
+    input logic clk,
+    input logic rst,
+    input logic active,
     input logic [7:0] data,
     input logic [1:0] control_bits,
     output logic [9:0] symbol

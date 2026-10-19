@@ -1,7 +1,12 @@
 module video_timing (
-    input logic clk, rst,
-    output logic [9:0] x, y,
-    output logic active, hsync, vsync, frame_tick
+    input logic clk,
+    input logic rst,
+    output logic [9:0] x,
+    output logic [9:0] y,
+    output logic active,
+    output logic hsync,
+    output logic vsync,
+    output logic frame_tick
 );
     always_ff @(posedge clk) begin
         if (rst) begin

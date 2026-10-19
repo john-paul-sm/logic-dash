@@ -1,5 +1,6 @@
 module dash_text (
-    input logic [9:0] x, y,
+    input logic [9:0] x,
+    input logic [9:0] y,
     input dash_pkg::state_t state,
     input dash_pkg::mode_t mode,
     output logic ink

@@ -1,6 +1,9 @@
 module button_filter #(parameter int STABLE_CYCLES = 126000) (
-    input logic clk, rst, pin,
-    output logic held, pressed
+    input logic clk,
+    input logic rst,
+    input logic pin,
+    output logic held,
+    output logic pressed
 );
     (* ASYNC_REG = "TRUE" *) logic [1:0] sync_ff;
     logic [$clog2(STABLE_CYCLES+1)-1:0] count;

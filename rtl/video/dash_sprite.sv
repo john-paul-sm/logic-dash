@@ -1,9 +1,11 @@
 module dash_sprite (
-    input logic signed [5:0] dx, dy,
+    input logic signed [5:0] dx,
+    input logic signed [5:0] dy,
     input dash_pkg::mode_t mode,
     input dash_pkg::fixed_t velocity,
     input logic [2:0] angle,
-    output logic body, detail
+    output logic body,
+    output logic detail
 );
     import dash_pkg::*;
     // Inverse map the screen pixel to local sprite coordinates.

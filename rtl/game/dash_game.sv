@@ -1,5 +1,10 @@
 module dash_game (
-    input  logic clk, rst, frame_tick, action_held, action_press, restart_press,
+    input  logic clk,
+    input  logic rst,
+    input  logic frame_tick,
+    input  logic action_held,
+    input  logic action_press,
+    input  logic restart_press,
     input  dash_pkg::world_t trail_query_x,
     output logic [8:0] trail_y,
     output dash_pkg::state_t state,
