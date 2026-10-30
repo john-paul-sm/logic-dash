@@ -40,10 +40,6 @@ module dash_renderer (
         .ink
     );
 
-    logic [9:0] distant_x, ridge;
-    assign distant_x = x + progress[11:2];
-    wire [6:0] ridge_height = distant_x[6:0] ^ {7{distant_x[7]}};
-    assign ridge = 10'd330 - ridge_height;
     logic portal, finish_line;
     assign portal = (world_x >= SHIP_X-6 && world_x <= SHIP_X+6) ||
                     (world_x >= WAVE_X-6 && world_x <= WAVE_X+6);
@@ -54,11 +50,7 @@ module dash_renderer (
             SHIP: accent = 24'hffc05c;
             default: accent = 24'he49aff;
         endcase
-        color = (y < 180) ? 24'h10182e : 24'h15213b;
-        if (distant_x[5:0] == 11 && y[5:0] == {1'b0,distant_x[9:6],1'b1})
-            color = 24'h647797;
-        if (y >= ridge) color = 24'h203653;
-        if (y >= ridge+48) color = 24'h29435c;
+        color = 24'h10182e;
 
         if (portal && y >= ROOF_Y && y < FLOOR_Y)
             color = (y[3] ^ world_x[2]) ? 24'he9c4ff : 24'h9f58dc;
