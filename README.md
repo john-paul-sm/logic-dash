@@ -33,13 +33,17 @@ Open `build/project/vector_dash.xpr` for the editable GUI project. On a fresh ch
 vivado -mode batch -source scripts/build.tcl -tclargs project
 ```
 
-Pass `frames` to save full-resolution RGB frames from the simulated renderer.
+## Test without a monitor
+
+Run this command from the repository root in a Vivado command prompt. XSim supplies the button presses, plays through all three modes, and captures the renderer output. You can run it with the FPGA disconnected.
 
 ```sh
 vivado -mode batch -source scripts/test.tcl -tclargs frames
 ```
 
-The six PPM images in `build/sim/` show the title, each mode, a crash, and the finish.
+Open `ready.ppm`, `cube.ppm`, `ship.ppm`, `wave.ppm`, `crash.ppm`, and `finish.ppm` in `build/sim/` with a PPM-capable image viewer. The `tb_game.log`, `tb_video.log`, and `tb_board.log` files in the same folder each contain a `PASS` line on success.
+
+For waveforms, open the generated Vivado project, select **Run Simulation → Run Behavioral Simulation**, and add `state`, `mode`, `player_x`, `player_y`, and `action_held` from `tb_game` to the Wave window. Choose **Restart** and **Run All** to see the complete attempt sequence. Physical BTN0 and BTN1 control the game when the bitstream is running on the board.
 
 ## Source layout
 
