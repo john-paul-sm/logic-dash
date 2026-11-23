@@ -41,9 +41,8 @@ module dash_sprite (
                 else if (velocity < -3) begin u = sx - (sy >>> 2); v = sy + (sx >>> 2); end
                 else if (velocity > 10) begin u = sx + (sy >>> 1); v = sy - (sx >>> 1); end
                 else if (velocity > 3) begin u = sx + (sy >>> 2); v = sy - (sx >>> 2); end
-                body = u >= -12 && u <= 14 && v >= -6 && v <= 7 &&
-                       u + 2*v <= 15 && u - 2*v <= 15;
-                detail = (v <= 0 && v >= -4 && u >= -3 && u <= 4) || u == -9;
+                // Rhombus with horizontal and vertical half-diagonals of 14 and 7.
+                body = (u < 0 ? -u : u) + 2 * (v < 0 ? -v : v) <= 14;
             end
             WAVE: begin
                 v = velocity < 0 ? sy + (sx >>> 1) : sy - (sx >>> 1);
