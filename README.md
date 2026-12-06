@@ -1,11 +1,11 @@
-# Vector Dash
+# fpg(ad)
 
 A one-button SystemVerilog side-scroller for the PYNQ-Z2. One clean run takes 1,800 frames, about 30 seconds. Jump over single and double spikes, fly through alternating gates, then steer the wave through the final corridor and cross the checkered line.
 
 ## Play on the board
 
 1. Power the PYNQ-Z2, connect its PROG/UART micro-USB port to the Vivado computer, and connect **HDMI OUT** to a monitor that accepts 640×480 video at 60 Hz.
-2. In Vivado **Hardware Manager**, select **Open Target → Auto Connect**, select the XC7Z020, then **Program Device**. Use `build/vector_dash.bit`. The title screen appears after the video clock locks.
+2. In Vivado **Hardware Manager**, select **Open Target → Auto Connect**, select the XC7Z020, then **Program Device**. Use `build/fpg(ad).bit`. The title screen appears after the video clock locks.
 3. Press **BTN1** to start. Pressing it during play starts a fresh attempt. The crash and finish screens wait for a new BTN1 press.
 
 | Section | BTN0 | Course |
@@ -27,7 +27,9 @@ vivado -mode batch -source scripts/build.tcl
 
 The build targets `xc7z020clg400-1`. It runs synthesis, placement, routing, static timing analysis and design-rule checks before writing the bitstream. Read `build/timing.rpt`, `build/utilization.rpt` and `build/drc.rpt` for the results.
 
-Open `build/project/vector_dash.xpr` for the editable GUI project. On a fresh checkout, generate it with the following command. The project references the RTL in this tree and selects `tb_game` for behavioral simulation.
+In Vivado, choose **File → Open Project**, browse to `fpga-gd/build/project/`, and select `fpgad.xpr`. Vivado project filenames use `fpgad` because Vivado rejects parentheses in project names. The game displays `fpg(ad)` on the title screen.
+
+On a fresh checkout, generate the project with the following command. The project references the RTL in this tree and selects `tb_game` for behavioral simulation.
 
 ```sh
 vivado -mode batch -source scripts/build.tcl -tclargs project
