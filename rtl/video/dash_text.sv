@@ -1,12 +1,12 @@
-module dash_text (
+module dash_text #(parameter bit KEYBOARD = 0) (
     input logic [9:0] x,
     input logic [9:0] y,
     input dash_pkg::state_t state,
-    input dash_pkg::mode_t mode,
     output logic ink
 );
     import dash_pkg::*;
-    // Five columns per glyph, top pixel in bit zero.
+
+    // Each letter is five columns. Bit zero is the top pixel of a column.
     function automatic logic [39:0] glyph(input logic [7:0] ch);
         case (ch)
             "A": return 40'h7e0909097e;
@@ -34,49 +34,40 @@ module dash_text (
             "Y": return 40'h0304780403;
             "0": return 40'h3e5149453e;
             "1": return 40'h00427f4000;
-            "f": return 40'h087e090102;
-            "p": return 40'h7c14141408;
-            "g": return 40'h085454543c;
-            "a": return 40'h2054545478;
-            "d": return 40'h384444447f;
-            "(": return 40'h001c224100;
-            ")": return 40'h0041221c00;
+            "2": return 40'h4261514946;
             default: return 0;
         endcase
     endfunction
 
-    // Eight pixels per character cell. Right padding keeps indexing constant.
+    // Give each character eight pixels. Pad with spaces to keep the same indexing.
     logic [127:0] line_text;
     logic [9:0] left, top, lx, ly;
     logic large_type, enabled;
     logic [7:0] ch;
     logic [39:0] dots;
+
     always_comb begin
-        line_text = "CUBE            ";
-        if (mode == SHIP) line_text = "SHIP            ";
-        if (mode == WAVE) line_text = "WAVE            ";
-        left = 16; top = 20; large_type = 0; enabled = 1;
-        if (state != PLAY && y >= 170) begin
-            if (y < 246) begin
-                large_type = 1;
-                top = 199;
-                case (state)
-                    READY: begin line_text = "fpg(ad)         "; left = 214; end
-                    CRASH: begin line_text = "CRASH           "; left = 246; end
-                    default: begin line_text = "LEVEL COMPLETE  "; left = 102; end
-                endcase
-            end else begin
-                top = 260;
-                case (state)
-                    READY: begin line_text = "BTN1 TO START   "; left = 219; end
-                    CRASH: begin line_text = "BTN1 TO RETRY   "; left = 219; end
-                    default: begin line_text = "BTN1 TO RESTART "; left = 203; end
-                endcase
-            end
+        large_type = y < 246;
+        if (large_type) begin
+            top = 199;
+            case (state)
+                READY: begin line_text = "LOGIC DASH      "; left = 166; end
+                CRASH: begin line_text = "CRASH           "; left = 246; end
+                default: begin line_text = "LEVEL COMPLETE  "; left = 102; end
+            endcase
+        end else if (y < 266) begin
+            top = 246;
+            line_text = KEYBOARD ? "ENTER CLASSIC   " : "BTN1 CLASSIC    ";
+            left = KEYBOARD ? 219 : 227;
+        end else begin
+            top = 270;
+            line_text = KEYBOARD ? "E ENDLESS       " : "BTN2 ENDLESS    ";
+            left = KEYBOARD ? 251 : 227;
         end
+
         lx = (x-left) >> (large_type ? 2 : 1);
         ly = (y-top) >> (large_type ? 2 : 1);
-        enabled = x >= left && y >= top && lx < 128 && lx[2:0] < 5 && ly < 7;
+        enabled = state != PLAY && x >= left && y >= top && lx < 128 && lx[2:0] < 5 && ly < 7;
         ch = line_text[(15-lx[6:3])*8 +: 8];
         dots = glyph(ch);
         ink = enabled && dots[(4-lx[2:0])*8 + ly[2:0]];

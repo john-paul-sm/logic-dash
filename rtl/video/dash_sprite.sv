@@ -8,14 +8,18 @@ module dash_sprite (
     output logic detail
 );
     import dash_pkg::*;
-    // Inverse map the screen pixel to local sprite coordinates.
+
+    // Rotate the pixel offset back into the sprite's own coordinates.
     logic signed [9:0] u, v, sum, diff, sx, sy;
+
     always_comb begin
         sx = 10'(dx);
         sy = 10'(dy);
-        // 11/16 approximates sin(45 degrees) and cos(45 degrees).
+
+        // Approximate the 45-degree sine and cosine with 11/16.
         sum = ((sx+sy)*11) >>> 4;
         diff = ((sy-sx)*11) >>> 4;
+
         u = sx; v = sy;
         body = 0; detail = 0;
         case (mode)
@@ -30,20 +34,21 @@ module dash_sprite (
                     7: begin u = -diff; v = sum; end
                     default: ;
                 endcase
+
                 body = u >= -9 && u <= 9 && v >= -9 && v <= 9;
-                detail = (u >= -6 && u <= 6 && v >= -6 && v <= 6) &&
-                         (u == -6 || u == 6 || v == -6 || v == 6 ||
-                          (u >= 1 && u <= 3 && v >= -3 && v <= -1));
             end
+
             SHIP: begin
-                // Two pitch bands each side of horizontal.
+                // Give the ship two tilt angles each way as it climbs or dives.
                 if (velocity < -10) begin u = sx - (sy >>> 1); v = sy + (sx >>> 1); end
                 else if (velocity < -3) begin u = sx - (sy >>> 2); v = sy + (sx >>> 2); end
                 else if (velocity > 10) begin u = sx + (sy >>> 1); v = sy - (sx >>> 1); end
                 else if (velocity > 3) begin u = sx + (sy >>> 2); v = sy - (sx >>> 2); end
-                // Rhombus with horizontal and vertical half-diagonals of 14 and 7.
+
+                // Just a rhombus here. From the center, go 14 pixels across and 7 up or down.
                 body = (u < 0 ? -u : u) + 2 * (v < 0 ? -v : v) <= 14;
             end
+
             WAVE: begin
                 v = velocity < 0 ? sy + (sx >>> 1) : sy - (sx >>> 1);
                 body = sx >= -7 && sx <= 10 && 2*v <= 10-sx && -2*v <= 10-sx;

@@ -1,6 +1,7 @@
 # Usage: vivado -mode batch -source scripts/build.tcl [-tclargs project]
 set root [file normalize [file join [file dirname [info script]] ..]]
 set out [file join $root build]
+set name logic_dash
 file mkdir $out
 set sources [concat [list [file join $root rtl game dash_pkg.sv]] \
     [glob [file join $root rtl game dash_game.sv]] \
@@ -8,13 +9,13 @@ set sources [concat [list [file join $root rtl game dash_pkg.sv]] \
 set pins [file join $root constraints pynq_z2.xdc]
 set part xc7z020clg400-1
 if {$argc == 1 && [lindex $argv 0] eq "project"} {
-    # Vivado project names cannot contain parentheses.
-    create_project fpgad [file join $out project] -part $part
+    create_project $name [file join $out project] -part $part
     add_files $sources
     add_files -fileset constrs_1 $pins
     set_property top pynq_z2_top [current_fileset]
     add_files -fileset sim_1 [glob [file join $root sim *.sv]]
     set_property top tb_game [get_filesets sim_1]
+    set_property -dict [list xsim.simulate.xsim.more_options {-testplusarg frames}] [get_filesets sim_1]
     update_compile_order -fileset sources_1
     update_compile_order -fileset sim_1
     return
@@ -36,4 +37,4 @@ foreach delay {max min} {
         error "Routed $delay timing failed. See $out/timing.rpt"
     }
 }
-write_bitstream -force {fpg(ad).bit}
+write_bitstream -force ${name}.bit

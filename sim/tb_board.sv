@@ -4,7 +4,7 @@ module tb_board;
     always #4 sysclk = !sysclk;
     wire hdmi_clk_p, hdmi_clk_n;
     wire [2:0] hdmi_d_p, hdmi_d_n;
-    pynq_z2_top board (.btn(2'b00), .*);
+    pynq_z2_top board (.btn(3'b000), .*);
 
     bit pin, rst_button=1, button_done;
     wire held, pressed;

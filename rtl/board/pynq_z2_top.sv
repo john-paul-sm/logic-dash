@@ -1,20 +1,24 @@
 module pynq_z2_top (
     input wire sysclk,
-    input wire [1:0] btn,
+    input wire [2:0] btn,
     output wire hdmi_clk_p,
     output wire hdmi_clk_n,
     output wire [2:0] hdmi_d_p,
     output wire [2:0] hdmi_d_n
 );
     import dash_pkg::*;
+
     wire clk, serial_clk, rst;
+
     video_clocks clocks (
         .sysclk,
         .pixel_clk(clk),
         .serial_clk,
         .pixel_rst(rst)
     );
-    wire action, action_press, restart_press;
+
+    wire action, action_press, restart_press, endless_press;
+
     button_filter jump_button (
         .clk,
         .rst,
@@ -22,6 +26,7 @@ module pynq_z2_top (
         .held(action),
         .pressed(action_press)
     );
+
     button_filter start_button (
         .clk,
         .rst,
@@ -30,8 +35,17 @@ module pynq_z2_top (
         .pressed(restart_press)
     );
 
+    button_filter endless_button (
+        .clk,
+        .rst,
+        .pin(btn[2]),
+        .held(),
+        .pressed(endless_press)
+    );
+
     wire [9:0] x, y;
     wire active, hsync, vsync, frame_tick;
+
     video_timing timing (
         .clk,
         .rst,
@@ -42,12 +56,15 @@ module pynq_z2_top (
         .vsync,
         .frame_tick
     );
+
     state_t state;
-    mode_t mode;
+    section_t section, upcoming_section;
+    wire endless;
     world_t player_x, world_x;
     wire [8:0] player_y, trail_y;
     fixed_t velocity;
     wire [2:0] cube_angle;
+
     dash_game game (
         .clk,
         .rst,
@@ -55,16 +72,22 @@ module pynq_z2_top (
         .action_held(action),
         .action_press,
         .restart_press,
+        .endless_press,
         .trail_query_x(world_x),
         .trail_y,
         .state,
-        .mode,
+        .mode(),
+        .endless,
+        .section,
+        .upcoming_section,
         .player_x,
         .player_y,
         .velocity,
         .cube_angle
     );
+
     wire [23:0] rgb;
+
     dash_renderer display (
         .clk,
         .x,
@@ -72,7 +95,9 @@ module pynq_z2_top (
         .player_x,
         .player_y,
         .trail_y,
-        .mode,
+        .endless,
+        .section,
+        .upcoming_section,
         .state,
         .velocity,
         .cube_angle,
@@ -81,9 +106,14 @@ module pynq_z2_top (
     );
 
     logic de_q, hs_q, vs_q;
+
+    // Delay the timing signals one cycle so they line up with the rendered RGB.
     always_ff @(posedge clk) {de_q,hs_q,vs_q} <= {active,hsync,vsync};
+
+    // The lanes go blue, green, red. Blue also carries sync during blanking.
     for (genvar i=0; i<3; i++) begin : channels
         wire [9:0] symbol;
+
         tmds_encoder encoder (
             .clk,
             .rst,
@@ -92,6 +122,7 @@ module pynq_z2_top (
             .control_bits(i == 0 ? {vs_q,hs_q} : 2'b00),
             .symbol
         );
+
         tmds_lane lane (
             .pixel_clk(clk),
             .serial_clk,
@@ -101,6 +132,8 @@ module pynq_z2_top (
             .pad_n(hdmi_d_n[i])
         );
     end
+
+    // Five low bits and five high bits give us one clock cycle per pixel.
     tmds_lane clock_lane (
         .pixel_clk(clk),
         .serial_clk,

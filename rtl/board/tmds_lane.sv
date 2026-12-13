@@ -7,6 +7,8 @@ module tmds_lane (
     output wire pad_n
 );
     wire shift1, shift2, serial;
+
+    // The expansion serializer feeds the last two bits to the main serializer.
     OSERDESE2 #(
         .DATA_RATE_OQ("DDR"),
         .DATA_WIDTH(10),
@@ -42,6 +44,7 @@ module tmds_lane (
         .T4(1'b0),
         .TBYTEIN(1'b0)
     );
+
     OSERDESE2 #(
         .DATA_RATE_OQ("DDR"),
         .DATA_WIDTH(10),
@@ -77,6 +80,7 @@ module tmds_lane (
         .T4(1'b0),
         .TBYTEIN(1'b0)
     );
+
     OBUFDS buffer_out (
         .I(serial),
         .O(pad_p),

@@ -19,10 +19,12 @@ module tmds_encoder (
     endfunction
 
     always_comb begin
+        // Pick XOR or XNOR to keep the bit transitions down.
         use_xnor = ones(data) > 4 || (ones(data) == 4 && !data[0]);
         qm[0] = data[0];
         for (int i=1; i<8; i++) qm[i] = qm[i-1] ^ data[i] ^ use_xnor;
         qm[8] = !use_xnor;
+
         balance = $signed({1'b0, ones(qm_q[7:0])}) - 5'sd4;
         if (disparity == 0 || balance == 0) invert = !qm_q[8];
         else invert = disparity[4] == balance[4];
@@ -32,6 +34,7 @@ module tmds_encoder (
         qm_q <= qm;
         active_q <= active && !rst;
         ctrl_q <= rst ? 2'b00 : control_bits;
+
         if (rst || !active_q) begin
             disparity <= 0;
             case (rst ? 2'b00 : ctrl_q)
@@ -42,7 +45,8 @@ module tmds_encoder (
             endcase
         end else begin
             symbol <= {invert, qm_q[8], qm_q[7:0] ^ {8{invert}}};
-            // Running disparity in half-bit units, including both header bits.
+
+            // Track the balance in half-bit units. Count the two header bits too.
             disparity <= disparity + (invert ? -balance : balance)
                        + $signed({4'd0,invert}) + $signed({4'd0,qm_q[8]}) - 5'sd1;
         end

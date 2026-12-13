@@ -5,7 +5,9 @@ module video_clocks (
     output wire pixel_rst
 );
     wire feedback, feedback_buf, pixel_raw, serial_raw, locked;
-    // 125 MHz x 16.125 / 2 = 1007.8125 MHz VCO.
+
+    // 125 MHz x 16.125 / 2 gives a 1007.8125 MHz VCO.
+    // The serializer clock runs five times faster than the pixel clock.
     MMCME2_BASE #(
         .CLKIN1_PERIOD(8.0),
         .DIVCLK_DIVIDE(2),
@@ -32,22 +34,28 @@ module video_clocks (
         .CLKOUT5(),
         .CLKOUT6()
     );
+
     BUFG fb_buf (
         .I(feedback),
         .O(feedback_buf)
     );
+
     BUFG pix_buf (
         .I(pixel_raw),
         .O(pixel_clk)
     );
+
     BUFG ser_buf (
         .I(serial_raw),
         .O(serial_clk)
     );
 
+    // Wait for the clocks to lock, then release reset on a pixel clock edge.
     (* ASYNC_REG = "TRUE" *) logic [2:0] release_ff = 3'b111;
+
     always_ff @(posedge pixel_clk or negedge locked)
         if (!locked) release_ff <= '1;
         else release_ff <= {release_ff[1:0], 1'b0};
+
     assign pixel_rst = release_ff[2];
 endmodule

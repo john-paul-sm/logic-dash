@@ -17,8 +17,11 @@ module video_timing (
             y <= (y == 524) ? 10'd0 : y + 1'b1;
         end else x <= x + 1'b1;
     end
+
     assign active = x < 640 && y < 480;
     assign hsync = !(x >= 656 && x < 752);
     assign vsync = !(y >= 490 && y < 492);
+
+    // Update the game once the visible part of the frame is done.
     assign frame_tick = x == 0 && y == 480;
 endmodule

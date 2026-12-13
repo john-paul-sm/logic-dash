@@ -7,7 +7,10 @@ module button_filter #(parameter int STABLE_CYCLES = 126000) (
 );
     (* ASYNC_REG = "TRUE" *) logic [1:0] sync_ff;
     logic [$clog2(STABLE_CYCLES+1)-1:0] count;
+
     always_ff @(posedge clk) sync_ff <= {sync_ff[0], pin};
+
+    // Give the button time to settle, then pulse pressed once.
     always_ff @(posedge clk) begin
         pressed <= 0;
         if (rst) begin

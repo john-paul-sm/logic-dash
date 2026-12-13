@@ -5,24 +5,77 @@ module dash_game (
     input  logic action_held,
     input  logic action_press,
     input  logic restart_press,
+    input  logic endless_press,
     input  dash_pkg::world_t trail_query_x,
     output logic [8:0] trail_y,
     output dash_pkg::state_t state,
     output dash_pkg::mode_t mode,
+    output logic endless,
+    output dash_pkg::section_t section,
+    output dash_pkg::section_t upcoming_section,
     output dash_pkg::world_t player_x,
     output logic [8:0] player_y,
     output dash_pkg::fixed_t velocity,
     output logic [2:0] cube_angle
 );
     import dash_pkg::*;
+
     fixed_t pos_q, next_pos, next_vel;
     world_t next_x;
-    logic action_pending, restart_pending, hit;
+    logic action_pending, restart_pending, endless_pending, hit;
+    logic start_endless, start_run, section_wrap;
     logic [1:0] spin_div;
     logic [8:0] next_y;
+
+    assign mode = section.mode;
     assign player_y = pos_q[10:2];
     assign next_y = next_pos[10:2];
     assign next_x = player_x + 13'(STEP_X);
+    assign start_endless = endless_pending || endless_press;
+    assign start_run = restart_pending || restart_press || start_endless;
+    assign section_wrap = endless && next_x == SECTION_WIDTH;
+
+    function automatic logic [2:0] mode_mask(input mode_t m);
+        return 3'b001 << m;
+    endfunction
+
+    function automatic mode_t shuffle_pick(input logic [2:0] choices, input logic [2:0] roll);
+        case (choices)
+            3'b001: return CUBE;
+            3'b010: return SHIP;
+            3'b100: return WAVE;
+            3'b011: return roll[0] ? SHIP : CUBE;
+            3'b101: return roll[0] ? WAVE : CUBE;
+            3'b110: return roll[0] ? WAVE : SHIP;
+            default: begin
+                case (roll)
+                    0,3,6: return CUBE;
+                    1,4,7: return SHIP;
+                    default: return WAVE;
+                endcase
+            end
+        endcase
+    endfunction
+
+    logic [15:0] shuffle_state;
+    logic [2:0] remaining_modes, available_modes, eligible_modes;
+    mode_t first_mode, second_mode, drawn_mode;
+
+    // Shuffle in groups of three. Keep the next section ready for the
+    // renderer, and avoid repeating a mode at the seam between groups.
+    assign first_mode = shuffle_pick(3'b111, shuffle_state[2:0]);
+    assign second_mode = shuffle_pick(3'b111 & ~mode_mask(first_mode), shuffle_state[5:3]);
+    assign available_modes = (remaining_modes == 0) ? 3'b111 : remaining_modes;
+    assign eligible_modes = (remaining_modes == 0)
+                          ? available_modes & ~mode_mask(upcoming_section.mode)
+                          : available_modes;
+    assign drawn_mode = shuffle_pick(eligible_modes, shuffle_state[10:8]);
+
+    always_ff @(posedge clk) begin
+        if (rst) shuffle_state <= 16'h1ace;
+        else if (frame_tick)
+            shuffle_state <= (shuffle_state >> 1) ^ (shuffle_state[0] ? 16'hb400 : 16'h0000);
+    end
 
     always_comb begin
         next_vel = velocity;
@@ -32,59 +85,83 @@ module dash_game (
                     next_vel = -42;
                 else next_vel = velocity + 2;
             end
+
             SHIP: begin
                 if (action_held && velocity > -16) next_vel = velocity - 1;
                 if (!action_held && velocity < 16) next_vel = velocity + 1;
             end
+
             WAVE: next_vel = action_held ? -16 : 16;
             default: next_vel = 0;
         endcase
+
         next_pos = pos_q + next_vel;
-        if (mode == CUBE && next_pos >= GROUND_Q) begin
+        if ((mode == CUBE || mode == SHIP) && next_pos >= GROUND_Q) begin
             next_pos = fixed_t'(GROUND_Q);
             next_vel = 0;
         end
     end
 
-    // Edges cover gate boundaries. Also test the apex when a spike peak
-    // falls inside the hitbox. The ordinary cube floor supports landing.
-    function automatic logic blocked(input world_t wx, input logic [8:0] cy,
-                                     input mode_t m);
+    // Check both sides of the hitbox and any spike tip inside it.
+    // The cube and ship can land on the regular floor.
+    function automatic logic blocked(
+        input world_t wx,
+        input logic [8:0] cy,
+        input logic is_endless,
+        input section_t current,
+        input section_t upcoming
+    );
         terrain_t t;
-        t = terrain(wx);
+        logic floor_hazard;
+        t = course_terrain(wx, is_endless, current, upcoming);
+        floor_hazard = t.spike || current.mode == WAVE ||
+                       (current.mode == SHIP && t.floor_y < FLOOR_Y);
         return (cy <= t.roof + RADIUS) ||
-               ((m != CUBE || t.spike) && cy + RADIUS >= t.floor_y);
+               (floor_hazard && cy + RADIUS >= t.floor_y);
     endfunction
+
     world_t left_x, right_x, apex_x;
+
     assign left_x = next_x - 13'(RADIUS);
     assign right_x = next_x + 13'(RADIUS);
     assign apex_x = left_x + {8'd0, (5'd15 - left_x[4:0])};
-    assign hit = blocked(left_x, next_y, mode) || blocked(right_x, next_y, mode)
-               || (apex_x <= right_x && blocked(apex_x, next_y, mode));
+    assign hit = blocked(left_x, next_y, endless, section, upcoming_section) ||
+                 blocked(right_x, next_y, endless, section, upcoming_section) ||
+                 (apex_x <= right_x && blocked(apex_x, next_y, endless, section, upcoming_section));
 
-    // Each ring entry stores the end of a four-pixel segment and its slope.
-    // The visible history is 160 pixels, smaller than the 256-pixel ring.
-    // World-coordinate validity in the renderer masks unwritten/old entries.
+    // Keep the zigzag behind the wave. Save one point every four pixels
+    // and use the slope to fill in the gaps.
+    // The ring holds 256 pixels of history and the screen shows the last 160.
     logic [9:0] history [0:63];
     logic [9:0] sample_point;
     logic [1:0] backstep;
+
     assign backstep = 2'd0 - trail_query_x[1:0];
     assign sample_point = history[6'(trail_query_x[7:2] + (|trail_query_x[1:0]))];
     assign trail_y = sample_point[9] ? sample_point[8:0] + backstep
                                      : sample_point[8:0] - backstep;
+
     always_ff @(posedge clk) begin
-        if (!rst && frame_tick && state == PLAY && !(restart_pending || restart_press)) begin
-            if (next_x == WAVE_X)
-                history[next_x[7:2]] <= {1'b0, 9'(ENTRY_Q/4)};
-            else if (mode == WAVE && !hit)
-                history[next_x[7:2]] <= {action_held, next_y};
+        if (!rst && frame_tick) begin
+            if ((start_endless && first_mode == WAVE) ||
+                (!start_run && state == PLAY && section_wrap && upcoming_section.mode == WAVE))
+                history[0] <= {1'b0, 9'(ENTRY_Q/4)};
+            else if (!start_run && state == PLAY && !section_wrap && !hit) begin
+                if (!endless && next_x == WAVE_X)
+                    history[next_x[7:2]] <= {1'b0, 9'(ENTRY_Q/4)};
+                else if (mode == WAVE)
+                    history[next_x[7:2]] <= {action_held, next_y};
+            end
         end
     end
 
     always_ff @(posedge clk) begin
         if (rst) begin
             state <= READY;
-            mode <= CUBE;
+            section <= {CUBE, 1'b0};
+            upcoming_section <= {CUBE, 1'b0};
+            endless <= 0;
+            remaining_modes <= 0;
             player_x <= 13'(START_X);
             pos_q <= fixed_t'(GROUND_Q);
             velocity <= 0;
@@ -92,31 +169,51 @@ module dash_game (
             spin_div <= 0;
             action_pending <= 0;
             restart_pending <= 0;
+            endless_pending <= 0;
         end else begin
+            // Catch taps that happen between frames.
             if (action_press) action_pending <= 1;
             if (restart_press) restart_pending <= 1;
+            if (endless_press) endless_pending <= 1;
+
             if (frame_tick) begin
                 action_pending <= 0;
                 restart_pending <= 0;
-                if (restart_pending || restart_press) begin
+                endless_pending <= 0;
+                if (start_run) begin
                     state <= PLAY;
-                    mode <= CUBE;
-                    player_x <= 13'(START_X);
-                    pos_q <= fixed_t'(GROUND_Q);
+                    endless <= start_endless;
+                    section <= start_endless ? {first_mode, shuffle_state[6]} : {CUBE, 1'b0};
+                    upcoming_section <= {second_mode, shuffle_state[7]};
+                    remaining_modes <= 3'b111 & ~mode_mask(first_mode) & ~mode_mask(second_mode);
+                    player_x <= start_endless ? '0 : 13'(START_X);
+                    pos_q <= start_endless && first_mode != CUBE ? fixed_t'(ENTRY_Q) : fixed_t'(GROUND_Q);
                     velocity <= 0;
                     cube_angle <= 0;
                     spin_div <= 0;
                 end else if (state == PLAY) begin
-                    if (hit) state <= CRASH;
+                    if (section_wrap) begin
+                        // Start the new section in a safe spot with zero vertical speed.
+                        section <= upcoming_section;
+                        upcoming_section <= {drawn_mode, shuffle_state[11]};
+                        remaining_modes <= available_modes & ~mode_mask(drawn_mode);
+                        player_x <= 0;
+                        pos_q <= upcoming_section.mode == CUBE ? fixed_t'(GROUND_Q) : fixed_t'(ENTRY_Q);
+                        velocity <= 0;
+                        cube_angle <= 0;
+                        spin_div <= 0;
+                    end else if (hit) state <= CRASH;
                     else begin
                         player_x <= next_x;
                         pos_q <= next_pos;
                         velocity <= next_vel;
-                        if (next_x == SHIP_X || next_x == WAVE_X) begin
-                            mode <= (next_x == SHIP_X) ? SHIP : WAVE;
+
+                        if (!endless && (next_x == SHIP_X || next_x == WAVE_X)) begin
+                            section.mode <= (next_x == SHIP_X) ? SHIP : WAVE;
                             pos_q <= fixed_t'(ENTRY_Q);
                             velocity <= 0;
                         end
+
                         if (mode == CUBE && next_pos < GROUND_Q) begin
                             spin_div <= spin_div + 1'b1;
                             if (&spin_div) cube_angle <= cube_angle + 1'b1;
@@ -124,7 +221,8 @@ module dash_game (
                             spin_div <= 0;
                             cube_angle <= 0;
                         end
-                        if (next_x == END_X) state <= COMPLETE;
+
+                        if (!endless && next_x == END_X) state <= COMPLETE;
                     end
                 end
             end

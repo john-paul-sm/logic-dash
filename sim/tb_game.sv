@@ -2,11 +2,14 @@
 module tb_game;
     import dash_pkg::*;
     bit clk, rst, frame_tick, action_held, action_press, restart_press;
+    bit endless_press;
     always #5 clk = !clk;
     world_t player_x, trail_query_x;
     logic [8:0] player_y, trail_y;
     fixed_t velocity;
     mode_t mode;
+    logic endless;
+    section_t section, upcoming_section;
     state_t state;
     logic [2:0] cube_angle;
     logic [9:0] x=0, y=0;
@@ -15,6 +18,14 @@ module tb_game;
     bit capturing;
     dash_game dut (.trail_query_x(capturing ? world_x : trail_query_x), .*);
     dash_renderer renderer (.*);
+
+    task automatic expect_pixel(input int col, input int row, input logic [23:0] expected);
+        @(negedge clk);
+        x = 10'(col);
+        y = 10'(row);
+        @(posedge clk); #1;
+        if (rgb !== expected) $fatal(1,"Pixel (%0d,%0d): expected %h, got %h",col,row,expected,rgb);
+    endtask
 
     task automatic capture(input string name);
         int fd;
@@ -46,17 +57,137 @@ module tb_game;
         @(negedge clk); restart_press = 1;
         @(negedge clk); restart_press = 0;
         frame();
-        if (state !== PLAY || mode !== CUBE || player_x !== START_X ||
+        if (state !== PLAY || endless || mode !== CUBE || player_x !== START_X ||
             player_y !== GROUND_Q/4) $fatal(1,"Restart failed");
+    endtask
+    task automatic start_endless_run;
+        @(negedge clk); endless_press = 1;
+        @(negedge clk); endless_press = 0;
+        frame();
+        if (state !== PLAY || !endless || player_x !== 0)
+            $fatal(1,"Endless start failed");
+    endtask
+    task automatic cube_input(input int offset = 0);
+        action_held = 0;
+        case (int'(player_x)+offset+60)
+            16*32,25*32,37*32,48*32,59*32,69*32: begin
+                @(negedge clk); action_press = 1;
+                @(negedge clk); action_press = 0;
+            end
+            default: ;
+        endcase
+    endtask
+    task automatic check_ship_landing;
+        world_t landed_x;
+        terrain_t obstacle;
+        repeat ((SHIP_X - START_X) / STEP_X) begin
+            cube_input();
+            frame();
+        end
+        if (state !== PLAY || mode !== SHIP) $fatal(1,"Could not reach the ship portal");
+
+        repeat (55) frame();
+        if (state !== PLAY || player_y !== GROUND_Q/4 || velocity !== 0)
+            $fatal(1,"Ship did not land safely on flat ground");
+        landed_x = player_x;
+        repeat (5) frame();
+        if (state !== PLAY || player_y !== GROUND_Q/4 || velocity !== 0 ||
+            player_x !== landed_x + 13'(5*STEP_X))
+            $fatal(1,"Landed ship did not keep scrolling along the floor");
+
+        action_held = 1;
+        repeat (4) frame();
+        if (state !== PLAY || velocity >= 0 || player_y >= GROUND_Q/4)
+            $fatal(1,"Ship could not take off again");
+
+        action_held = 0;
+        repeat (100) frame();
+        obstacle = terrain(player_x + 13'(STEP_X + RADIUS));
+        if (state !== CRASH || obstacle.floor_y >= FLOOR_Y)
+            $fatal(1,"The first raised gate should still crash a low-flying ship");
     endtask
     function automatic int flight_target(input int px);
         terrain_t t;
         for (int d=-8; d<=160; d+=4) begin
-            t = terrain(world_t'(px+d));
+            t = course_terrain(world_t'(px+d), endless, section, upcoming_section);
             if (t.roof > ROOF_Y) return (int'(t.floor_y)+int'(t.roof))/2;
         end
         return 240;
     endfunction
+
+    task automatic check_endless;
+        localparam int SECTION_FRAMES = SECTION_WIDTH / STEP_X;
+        logic [2:0] bag, first_modes;
+        logic [5:0] layouts;
+        mode_t prior_mode;
+        section_t preview;
+        terrain_t preview_tile;
+        int expected_y, target;
+        bit climbing;
+
+        bag = 0;
+        layouts = 0;
+        first_modes = 0;
+        prior_mode = CUBE;
+        start_endless_run();
+        for (int index=0; index<24; index++) begin
+            if (mode >= 3 || bag[mode] || (index > 0 && mode == prior_mode))
+                $fatal(1,"Repeated mode in the endless shuffle at section %0d",index);
+            bag[mode] = 1;
+            layouts[{mode,1'b0} + section.shifted] = 1;
+            if (index%3 == 0) first_modes[mode] = 1;
+            if (index%3 == 2) begin
+                if (bag != 3'b111) $fatal(1,"A shuffle group missed a mode");
+                bag = 0;
+            end
+            prior_mode = mode;
+            expected_y = (mode == CUBE ? GROUND_Q : ENTRY_Q) / 4;
+            if (player_y !== 9'(expected_y) || velocity !== 0 || cube_angle !== 0)
+                $fatal(1,"Unsafe endless entry pose in section %0d",index);
+            if (mode == WAVE) begin
+                trail_query_x = 0;
+                #1;
+                if (trail_y !== player_y) $fatal(1,"Wave history did not reset at the portal");
+            end
+
+            preview = upcoming_section;
+            preview_tile = course_terrain(world_t'(SECTION_WIDTH+640), endless, section, upcoming_section);
+            climbing = 0;
+            for (int step=0; step<SECTION_FRAMES; step++) begin
+                case (mode)
+                    CUBE: cube_input(START_X - (section.shifted ? 128 : 0));
+                    SHIP: begin
+                        target = flight_target(player_x);
+                        action_held = int'(player_y) + 2*int'($signed(velocity)) >= target;
+                    end
+                    WAVE: begin
+                        target = flight_target(player_x);
+                        if (int'(player_y) > target+16) climbing = 1;
+                        if (int'(player_y) < target-16) climbing = 0;
+                        action_held = climbing;
+                    end
+                    default: $fatal(1,"Unknown endless mode");
+                endcase
+                frame();
+                if (state !== PLAY || !endless)
+                    $fatal(1,"Endless route stopped at section %0d, mode %0d, x=%0d y=%0d",
+                           index,mode,player_x,player_y);
+                if (player_x !== world_t'(((step+1) % SECTION_FRAMES)*STEP_X))
+                    $fatal(1,"Endless position did not wrap at the portal");
+            end
+            if (section !== preview ||
+                course_terrain(13'd640, endless, section, upcoming_section) !== preview_tile)
+                $fatal(1,"Queued terrain changed as it crossed the portal");
+        end
+        if ($countones(first_modes) < 2 || layouts !== 6'b111111)
+            $fatal(1,"Incomplete endless coverage: first modes=%b layouts=%b",first_modes,layouts);
+
+        action_held = 0;
+        repeat (150) frame();
+        if (state !== CRASH || !endless) $fatal(1,"Endless hazards should still cause a crash");
+        start_endless_run();
+        start_run();
+    endtask
     int target, frames, old_y, expected_y [0:END_X], jumps;
     bit climbing, spun, was_grounded, saw_climb, saw_dive;
     initial begin
@@ -64,6 +195,15 @@ module tb_game;
         frame();
         rst = 0;
         if (state !== READY) $fatal(1,"Power-up screen");
+        expect_pixel(18, 20, 24'h0c1426);
+        expect_pixel(94, 23, 24'h0c1426);
+        expect_pixel(95, 23, 24'h30415c);
+        expect_pixel(313, 23, 24'h30415c);
+        expect_pixel(463, 23, 24'h30415c);
+        expect_pixel(544, 23, 24'h30415c);
+        expect_pixel(545, 23, 24'h0c1426);
+        expect_pixel(PLAYER_X, GROUND_Q/4, 24'hffffff);
+        expect_pixel(PLAYER_X+2, GROUND_Q/4-2, 24'hffffff);
         capture("ready");
         start_run();
         action_held = 1;
@@ -84,19 +224,12 @@ module tb_game;
         frame();
         if (state !== CRASH || player_x != old_y) $fatal(1,"Crash must freeze");
         start_run();
+        check_ship_landing();
+        start_run();
 
         for (frames=0; frames<1800; frames++) begin
             case (mode)
-                CUBE: begin
-                    action_held = 0;
-                    case (player_x+60)
-                        16*32,25*32,37*32,48*32,59*32,69*32: begin
-                            @(negedge clk); action_press = 1;
-                            @(negedge clk); action_press = 0;
-                        end
-                        default: ;
-                    endcase
-                end
+                CUBE: cube_input();
                 SHIP: begin
                     target = flight_target(player_x);
                     action_held = int'(player_y) + 2*int'($signed(velocity)) >= target;
@@ -143,6 +276,7 @@ module tb_game;
         repeat (3) frame();
         if (player_x != END_X || state !== COMPLETE) $fatal(1,"Finish must wait");
         start_run();
+        check_endless();
         $display("PASS tb_game");
         $finish;
     end
