@@ -1,4 +1,4 @@
-module dash_renderer #(parameter bit KEYBOARD = 0) (
+module dash_renderer (
     input logic clk,
     input logic [9:0] x,
     input logic [9:0] y,
@@ -63,7 +63,7 @@ module dash_renderer #(parameter bit KEYBOARD = 0) (
         .dx(dx1), .dy(dy1), .mode(section1.mode), .velocity(velocity1),
         .angle(angle1), .body, .detail
     );
-    dash_text #(.KEYBOARD(KEYBOARD)) letters (
+    dash_text letters (
         .x(x1), .y(y1), .state(state1), .ink
     );
 

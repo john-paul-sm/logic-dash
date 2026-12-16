@@ -5,7 +5,8 @@ set name logic_dash
 file mkdir $out
 set sources [concat [list [file join $root rtl game dash_pkg.sv]] \
     [file join $root rtl game dash_level.sv] [file join $root rtl game dash_game.sv] \
-    [glob [file join $root rtl video *.sv]] [glob [file join $root rtl board *.sv]]]
+    [glob [file join $root rtl video *.sv]] [glob [file join $root rtl core *.sv]] \
+    [glob [file join $root rtl board *.sv]]]
 set pins [file join $root constraints pynq_z2.xdc]
 set part xc7z020clg400-1
 if {$argc == 1 && [lindex $argv 0] eq "project"} {

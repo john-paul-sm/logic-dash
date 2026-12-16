@@ -12,21 +12,21 @@ module tb_board;
         int run_length;
         wait (board.rst === 1'b0);
         @(negedge board.clk);
-        while (board.channels[0].encoder.active_q === 1'b0)
+        while (board.core.channels[0].encoder.active_q === 1'b0)
             @(negedge board.clk);
         run_length = 0;
-        while (board.channels[0].encoder.active_q === 1'b1) begin
+        while (board.core.channels[0].encoder.active_q === 1'b1) begin
             run_length++;
             @(negedge board.clk);
         end
         if (run_length != 640)
             $fatal(1,"First active run was %0d pixels, expected 640",run_length);
         repeat (160) begin
-            if (board.channels[0].encoder.active_q !== 1'b0)
+            if (board.core.channels[0].encoder.active_q !== 1'b0)
                 $fatal(1,"First blanking interval shorter than 160");
             @(negedge board.clk);
         end
-        if (board.channels[0].encoder.active_q !== 1'b1)
+        if (board.core.channels[0].encoder.active_q !== 1'b1)
             $fatal(1,"Missing second active line");
     endtask
     bit startup_done;
@@ -120,10 +120,10 @@ module tb_board;
             $fatal(1,"HDMI line or input filter mismatch");
         // Inject loss of the digital lock indication during active video.
         // This exercises reset recovery, not analog MMCM behavior.
-        wait (board.x == 320);
+        wait (board.core.x == 320);
         force board.clocks.locked = 1'b0;
         repeat (5) @(negedge board.clk);
-        if (board.rst !== 1 || board.x !== 0 || board.y !== 0)
+        if (board.rst !== 1 || board.core.x !== 0 || board.core.y !== 0)
             $fatal(1,"Raster did not reset on lock loss");
         release board.clocks.locked;
         check_first_line();

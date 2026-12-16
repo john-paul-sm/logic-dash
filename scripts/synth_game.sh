@@ -1,21 +1,24 @@
 #!/usr/bin/env bash
-# Standalone SKY130 area comparison. Run with bash in WSL2.
+# Standalone SKY130 synthesis. Run with bash in WSL2.
+#   game      dash_game with its level ROM
+#   renderer  dash_renderer with sprite and text
+#   core      logic_dash_core, then post-synthesis STA at three corners
 set -euo pipefail
 cd "$(dirname "$0")/.."
 case "${1:-game}" in
     game) top=dash_game; sources=(rtl/game/dash_level.sv rtl/game/dash_game.sv) ;;
     renderer) top=dash_renderer; sources=(rtl/video/dash_{sprite,text,renderer}.sv) ;;
     core)
-        top=logic_dash_player_top
-        sources=(rtl/game/dash_game.sv rtl/video/dash_{sprite,text,renderer}.sv
-                 sim/player/logic_dash_player_top.sv)
-        # Phase 3 has no separate level ROM. Keep the same boundary for comparison.
-        if [[ -f rtl/game/dash_level.sv ]]; then sources=(rtl/game/dash_level.sv "${sources[@]}"); fi
+        top=logic_dash_core
+        sources=(rtl/game/dash_level.sv rtl/game/dash_game.sv
+                 rtl/video/dash_{sprite,text,renderer}.sv rtl/video/{video_timing,tmds_encoder}.sv
+                 rtl/core/{button_filter,logic_dash_core}.sv)
         ;;
     *) echo "Usage: bash scripts/synth_game.sh [game|renderer|core]" >&2; exit 1 ;;
 esac
 out="$PWD/build/sky130-${top#dash_}"
-lib="${PDK_ROOT:-$HOME/.local/share/logic-dash-eda/pdk}/sky130A/libs.ref/sky130_fd_sc_hd/lib/sky130_fd_sc_hd__tt_025C_1v80.lib"
+libdir="${PDK_ROOT:-$HOME/.local/share/logic-dash-eda/pdk}/sky130A/libs.ref/sky130_fd_sc_hd/lib"
+lib="$libdir/sky130_fd_sc_hd__tt_025C_1v80.lib"
 if [[ ! -r "$lib" ]]; then
     echo "Missing $lib. Set PDK_ROOT to the directory containing sky130A." >&2
     exit 1
@@ -35,3 +38,26 @@ docker run --rm --network none --pull never --user "$(id -u):$(id -g)" \
         stat -liberty /cells.lib
         write_verilog -noattr -noexpr mapped.v
     "
+[[ $top == logic_dash_core ]] || exit 0
+
+# Post-synthesis STA with ideal clocks and no wire load. It checks the SDC
+# and the logic depth only. Placement, routing and clock tree come later.
+cp constraints/sky130_core.sdc "$out/core.sdc"
+for corner in tt_025C_1v80 ss_100C_1v60 ff_n40C_1v95; do
+    cat > "$out/sta-$corner.tcl" <<EOF
+read_liberty /libs/sky130_fd_sc_hd__$corner.lib
+read_verilog mapped.v
+link_design $top
+read_sdc core.sdc
+check_setup -verbose
+report_checks -path_delay max -format full_clock_expanded -fields {slew cap fanout} -digits 3
+report_checks -path_delay min -format full_clock_expanded -digits 3
+report_worst_slack -max -digits 3
+report_worst_slack -min -digits 3
+report_tns -digits 3
+EOF
+    docker run --rm --network none --pull never --user "$(id -u):$(id -g)" \
+        -v "$out:/work" -v "$libdir:/libs:ro" -w /work \
+        ghcr.io/efabless/openlane2:2.3.10 sta -no_splash -exit "sta-$corner.tcl" > "$out/sta-$corner.log" 2>&1
+    echo "$corner: $(grep -E '^worst slack' "$out/sta-$corner.log" | tr '\n' ' ')"
+done

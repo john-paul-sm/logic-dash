@@ -1,4 +1,4 @@
-module dash_text #(parameter bit KEYBOARD = 0) (
+module dash_text (
     input logic [9:0] x,
     input logic [9:0] y,
     input dash_pkg::state_t state,
@@ -57,12 +57,12 @@ module dash_text #(parameter bit KEYBOARD = 0) (
             endcase
         end else if (y < 266) begin
             top = 246;
-            line_text = KEYBOARD ? "ENTER CLASSIC   " : "BTN1 CLASSIC    ";
-            left = KEYBOARD ? 219 : 227;
+            line_text = "BTN1 CLASSIC    ";
+            left = 227;
         end else begin
             top = 270;
-            line_text = KEYBOARD ? "E ENDLESS       " : "BTN2 ENDLESS    ";
-            left = KEYBOARD ? 251 : 227;
+            line_text = "BTN2 ENDLESS    ";
+            left = 227;
         end
 
         lx = (x-left) >> (large_type ? 2 : 1);

@@ -21,6 +21,7 @@ proc run_tool {tool args} {
 set files [concat [list [file join $root rtl game dash_pkg.sv] [file join $root rtl game dash_level.sv] \
                         [file join $root rtl game dash_game.sv]] \
                   [glob [file join $root rtl video *.sv]] \
+                  [glob [file join $root rtl core *.sv]] \
                   [glob [file join $root rtl board *.sv]] \
                   [glob [file join $root sim *.sv]]]
 run_tool xvlog -sv {*}$files

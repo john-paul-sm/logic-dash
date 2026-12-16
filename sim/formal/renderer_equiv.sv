@@ -1,6 +1,6 @@
 // Compare arbitrary successive pixels against the pre-pipeline renderer.
 // Compare the ROM and renderer against the original combinational lookup.
-module renderer_equiv #(parameter bit KEYBOARD = 0) (
+module renderer_equiv (
     input logic clk,
     input logic [9:0] x, y,
     input dash_pkg::world_t player_x,
@@ -19,8 +19,8 @@ module renderer_equiv #(parameter bit KEYBOARD = 0) (
     terrain_t level_tile;
     dash_level level (.clk, .query_x(world_x), .endless, .section, .upcoming_section, .level_tile);
 
-    dash_renderer #(.KEYBOARD(KEYBOARD)) pipelined (.*);
-    reference_renderer #(.KEYBOARD(KEYBOARD)) original (.world_x(ref_x), .rgb(ref_rgb), .*);
+    dash_renderer pipelined (.*);
+    reference_renderer original (.world_x(ref_x), .rgb(ref_rgb), .*);
 
     always_ff @(posedge clk) begin
         delayed[0] <= ref_rgb;

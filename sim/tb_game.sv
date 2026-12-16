@@ -67,12 +67,22 @@ module tb_game;
     // Pending events may change while busy. The architectural snapshot may not.
     wire [71:0] snapshot = {state,endless,section,upcoming_section,player_x,
         dut.pos_q,velocity,cube_angle,dut.spin_div,dut.shuffle_state,dut.remaining_modes};
-    logic [71:0] before_update;
+    // Track the five clocks after a request independently of the DUT phase.
+    logic [4:0] in_flight;
+    logic [71:0] previous;
+    bit may_change;
     always @(posedge clk) begin
-        if (frame_tick && !rst) before_update <= snapshot;
-        if (!rst && busy && snapshot !== before_update)
-            $fatal(1,"Game state changed before commit");
-        if (!rst && frame_tick && busy) $fatal(1,"Overlapping frame requests");
+        if (!rst) begin
+            assert (busy === (|in_flight) && !(frame_tick && busy))
+                else $fatal(1,"Unexpected busy or overlapping frame requests");
+            assert (may_change || snapshot === previous)
+                else $fatal(1,"Game state changed outside COMMIT");
+        end
+        assert (dut.history_we === 0 || (!rst && in_flight[4] && dut.history_we === 1))
+            else $fatal(1,"Invalid history write outside COMMIT or during reset");
+        previous <= snapshot;
+        may_change <= rst || in_flight[4];
+        in_flight <= rst ? '0 : {in_flight[3:0],frame_tick};
     end
     task automatic finish_frame;
         if (!rst) begin
