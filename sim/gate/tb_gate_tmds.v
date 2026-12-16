@@ -20,7 +20,8 @@
 // changed only after that sample.
 //
 // Plusargs: +CYCLES=n (default: through the end of line 2), +RESET_CYCLES=n,
-// +PRESS_BTN=b +PRESS_AT=c +PRESS_LEN=n (hold btn[b] high for n cycles),
+// +PRESS_BTN=b +PRESS_AT=c +PRESS_LEN=n (drive after cycle c for n clocks),
+// +PRESS2_BTN=b +PRESS2_AT=c +PRESS2_LEN=n (optional later press),
 // +INJECT=cycle +INJECT_BIT=b (flip one observed gate bit), +INJECT_X (make it
 // X instead), +VCD=file.
 module tb_gate_tmds;
@@ -40,7 +41,7 @@ module tb_gate_tmds;
 
     integer cycles, reset_cycles, cycle = 0;
     integer inj_cycle = -1, inj_bit = 0, inj_x = 0, injected = 0;
-    integer seen [0:2];
+    integer seen = 0, seen2 = 0;
     integer press_btn = -1, press_at = 0, press_len = 0;
     integer press2_btn = -1, press2_at = 0, press2_len = 0;
     integer mismatches = 0, unknown_rtl = 0, compared = 0, first_bad = -1;
@@ -55,6 +56,16 @@ module tb_gate_tmds;
     // Count rising edges. Cycle n is sampled after the n-th rising edge.
     always @(posedge clk) cycle <= cycle + 1;
 
+    // Two synchronizer stages and the consumer's sampling edge follow
+    // the requested number of stable samples.
+    wire [2:0] pulses = {rtl.endless_press, rtl.restart_press, rtl.action_press};
+    wire [31:0] press_delay = rtl.DEBOUNCE_CYCLES + 3;
+    function integer valid_press(input integer b, at_cycle, len);
+        valid_press = b >= 0 && b <= 2 && at_cycle >= reset_cycles &&
+                      len >= rtl.DEBOUNCE_CYCLES && at_cycle + len <= cycles &&
+                      at_cycle + rtl.DEBOUNCE_CYCLES + 3 <= cycles;
+    endfunction
+
     initial begin
         if (!$value$plusargs("RESET_CYCLES=%d", reset_cycles)) reset_cycles = 8;
         if (!$value$plusargs("CYCLES=%d", cycles)) cycles = reset_cycles + 3 * 800;
@@ -65,12 +76,23 @@ module tb_gate_tmds;
         if ($value$plusargs("PRESS_BTN=%d", press_btn)) begin
             if (!$value$plusargs("PRESS_AT=%d", press_at)) press_at = reset_cycles + 1;
             if (!$value$plusargs("PRESS_LEN=%d", press_len)) press_len = 130000;
-            $display("tb_gate_tmds: holding btn[%0d] high for cycles %0d..%0d", press_btn, press_at, press_at + press_len - 1);
+            $display("tb_gate_tmds: holding btn[%0d] high for cycles %0d..%0d", press_btn, press_at + 1, press_at + press_len);
         end
         if ($value$plusargs("PRESS2_BTN=%d", press2_btn)) begin
             if (!$value$plusargs("PRESS2_AT=%d", press2_at)) press2_at = 0;
             if (!$value$plusargs("PRESS2_LEN=%d", press2_len)) press2_len = 130000;
-            $display("tb_gate_tmds: holding btn[%0d] high for cycles %0d..%0d", press2_btn, press2_at, press2_at + press2_len - 1);
+            $display("tb_gate_tmds: holding btn[%0d] high for cycles %0d..%0d", press2_btn, press2_at + 1, press2_at + press2_len);
+        end
+        if ($test$plusargs("INJECT") && (inj_cycle < 1 || inj_cycle > cycles || inj_bit < 0 || inj_bit >= 30)) begin
+            $display("GATE-LEVEL FAIL: invalid or incomplete injection");
+            `TB_EXIT(1);
+        end
+        if (($test$plusargs("PRESS") && !valid_press(press_btn, press_at, press_len)) ||
+            ($test$plusargs("PRESS2") && (!valid_press(press2_btn, press2_at, press2_len) ||
+              press2_at < press_at + press_len ||
+              (press2_btn == press_btn && press2_at - press_at - press_len < rtl.DEBOUNCE_CYCLES)))) begin
+            $display("GATE-LEVEL FAIL: invalid, incomplete, overlapping or unobservable press");
+            `TB_EXIT(1);
         end
         if ($value$plusargs("VCD=%s", vcd)) begin
             $dumpfile(vcd);
@@ -81,7 +103,6 @@ module tb_gate_tmds;
             `TB_EXIT(1);
         end
         for (i = 0; i < 4; i = i + 1) ctrl_syms[i] = 0;
-        for (i = 0; i < 3; i = i + 1) seen[i] = 0;
         $display("tb_gate_tmds: %0d reset cycles, %0d cycles, period %.2f ns", reset_cycles, cycles, PERIOD);
         if (inj_cycle >= 0)
             $display("tb_gate_tmds: injecting %s on observed gate bit %0d at cycle %0d",
@@ -150,9 +171,8 @@ module tb_gate_tmds;
         if (rtl.action_press || rtl.restart_press || rtl.endless_press)
             $display("  rtl press pulse at cycle %0d: jump %b classic %b endless %b",
                      cycle + 1, rtl.action_press, rtl.restart_press, rtl.endless_press);
-        if (rtl.action_press) seen[0] = seen[0] + 1;
-        if (rtl.restart_press) seen[1] = seen[1] + 1;
-        if (rtl.endless_press) seen[2] = seen[2] + 1;
+        if (press_btn >= 0 && cycle + 1 == press_at + press_delay && pulses[press_btn] === 1'b1) seen = 1;
+        if (press2_btn >= 0 && cycle + 1 == press2_at + press_delay && pulses[press2_btn] === 1'b1) seen2 = 1;
     end
     always @(rtl.state) if (cycle > 0)
         $display("  rtl game state -> %0d (0 READY, 1 PLAY, 2 CRASH, 3 COMPLETE) at cycle %0d, player_x %0d player_y %0d",
@@ -178,10 +198,7 @@ module tb_gate_tmds;
                 $display("GATE-LEVEL FAIL: injection at cycle %0d was requested but never applied", inj_cycle);
                 `TB_EXIT(1);
             end
-            if ((press_btn >= 0 && press_len > rtl.DEBOUNCE_CYCLES && press_at + rtl.DEBOUNCE_CYCLES + 8 < cycles
-                 && seen[press_btn] == 0) ||
-                (press2_btn >= 0 && press2_len > rtl.DEBOUNCE_CYCLES && press2_at + rtl.DEBOUNCE_CYCLES + 8 < cycles
-                 && seen[press2_btn] == 0)) begin
+            if ((press_btn >= 0 && !seen) || (press2_btn >= 0 && !seen2)) begin
                 $display("GATE-LEVEL FAIL: a requested button press never produced an RTL press pulse");
                 `TB_EXIT(1);
             end

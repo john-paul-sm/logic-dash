@@ -11,7 +11,8 @@ button synchronizer inputs found by netlist connectivity, and follows the
 Endless synchronizer stage-0 to stage-1 path. When --sta-dir is given, that
 path is also timed directly in every corner with OpenSTA, using the routed
 netlist, the matching SPEF, the signoff SDC and a propagated clock (--run-sta
-runs OpenSTA in the OpenLane image; without it, existing logs are parsed).
+runs OpenSTA in the OpenLane image into a new directory; without it, existing
+logs are verified against the original inputs, including the local PDK).
 
 Exit status: 0 all evidence present and all gates pass, 1 a gate failed or an
 unexpected result appeared, 2 evidence was missing or malformed.
@@ -80,7 +81,8 @@ def section(text, header):
 
 def num(s):
     try:
-        return float(s)
+        v = float(s)
+        return v if math.isfinite(v) else None
     except (TypeError, ValueError):
         return None
 
@@ -144,6 +146,9 @@ def audit_netlist(a):
     driver, loads = connectivity(insts)
     flops = {n for n, (c, _) in insts.items() if FLOP.match(c)}
     print(f"  {len(insts)} instances, {len(flops)} dfxtp flip-flops")
+    # A second resizer pass can overwrite the count in final/metrics.json.
+    holds = sum(bool(re.fullmatch(r"hold\d+", n)) for n in insts)
+    print(f"  {holds} hold<number> instances in the final netlist (OpenROAD naming)")
     q_of = {insts[f][1].get("Q"): f for f in flops}
     expected, stage0 = set(), {}
     for port, owner in ASYNC_PORTS.items():
@@ -181,7 +186,7 @@ def parse_summary_rpt(a):
         return rows
     for line in t.splitlines():
         cells = [c.strip() for c in line.strip("│ ").split("│")]
-        if len(cells) == 13 and cells[0] in CORNERS + ["Overall"]:
+        if line.startswith("│") and len(cells) == 13:
             vals = [num(c) for c in cells[1:]]
             if None in vals:
                 a.miss(f"summary.rpt row {cells[0]} has a non-numeric field")
@@ -274,6 +279,8 @@ def parse_power(a, corner):
     if None in vals or not all(math.isfinite(v) and 0 <= v < 1 for v in vals):
         a.miss(f"{corner}/power.rpt has no parsable Total row")
         return None
+    if not math.isclose(sum(vals[:3]), vals[3], rel_tol=2e-6):
+        a.fail(f"{corner}/power.rpt components do not sum to total")
     return dict(zip(("internal", "switching", "leakage", "total"), vals))
 
 
@@ -286,15 +293,28 @@ def listed_path(a, rel, s0, s1):
     t = a.text(*rel)
     if t is None:
         return "missing"
-    for b in path_blocks(t):
+    post = rel[0] == STA_POST
+    blocks = path_blocks(t)
+    if post and (f"= {rel[1]} Corner =" not in t or not blocks):
+        a.miss(f"{'/'.join(rel)}: wrong corner or missing hold paths")
+        return "missing"
+    worst = None
+    for b in blocks:
+        if post and not re.search(r"^Path Type: min$", b, re.M):
+            a.miss(f"{'/'.join(rel)}: expected Path Type: min")
+            return "missing"
         if re.match(rf"Startpoint: {re.escape(s0)} ", b) and re.search(rf"^Endpoint: {re.escape(s1)} ", b, re.M):
             m = re.search(r"^\s*(-?\d+\.\d+)\s+slack \((MET|VIOLATED)\)", b, re.M)
             if m is None:
                 a.miss(f"{os.path.join(*rel)}: path {s0} -> {s1} has no slack line")
                 return "missing"
             cells = re.findall(r"\(sky130_fd_sc_hd__(dlygate\w+|dlymetal\w+|buf_\w+)\)", b)
-            return float(m.group(1)), sorted(set(cells))
-    return None
+            slack = float(m.group(1))
+            if post and (slack < 0 or m.group(2) == "VIOLATED"):
+                a.fail(f"{'/'.join(rel)}: interstage hold violation {slack} ns")
+            if worst is None or slack < worst[0]:
+                worst = slack, sorted(set(cells))
+    return worst
 
 
 # ---------------------------------------------------------------- targeted STA
@@ -314,14 +334,25 @@ def sha256(path):
     return hashlib.sha256(open(path, "rb").read()).hexdigest()
 
 
+def sta_manifest(a, sta_dir, pdk):
+    """Bind each replay to its physical inputs and the exact reports collected."""
+    files = {"netlist": a.path("final", "nl", "logic_dash_core.nl.v"),
+             "sdc": a.path("..", "..", "src", "sky130_core.sdc")}
+    for c in CORNERS:
+        rc, pvt = c.split("_", 1)
+        files[rc] = a.path("final", "spef", rc, f"logic_dash_core.{rc}.spef")
+        files[pvt] = os.path.join(pdk, "sky130A", "libs.ref", "sky130_fd_sc_hd", "lib",
+                                  f"sky130_fd_sc_hd__{pvt}.lib")
+        for suffix in ("tcl", "log"):
+            name = f"interstage-{c}.{suffix}"
+            files[name] = os.path.join(sta_dir, name)
+    return {name: sha256(path) for name, path in files.items()}
+
+
 def run_sta(a, sta_dir, s0, s1, pdk):
-    os.makedirs(sta_dir, exist_ok=True)
-    for f in os.listdir(sta_dir):  # never parse a log left by an earlier netlist
-        if f.startswith("interstage-") or f == "netlist.sha256":
-            os.remove(os.path.join(sta_dir, f))
+    os.makedirs(sta_dir, exist_ok=False)
     nl = a.path("final", "nl", "logic_dash_core.nl.v")
     shutil.copy(nl, sta_dir)
-    open(os.path.join(sta_dir, "netlist.sha256"), "w").write(sha256(nl) + "\n")
     src_sdc = os.path.join(a.run, "..", "..", "src", "sky130_core.sdc")
     shutil.copy(src_sdc, os.path.join(sta_dir, "sky130_core.sdc"))
     for rc in ("min", "nom", "max"):
@@ -340,6 +371,9 @@ def run_sta(a, sta_dir, s0, s1, pdk):
     rc = subprocess.run(cmd, check=False).returncode
     if rc:
         a.miss(f"docker/OpenSTA exited {rc}")
+    else:
+        with open(os.path.join(sta_dir, "manifest.json"), "x") as f:
+            json.dump(sta_manifest(a, sta_dir, pdk), f, indent=2)
     for rc in ("min", "nom", "max"):  # copies of evidence; keep the logs only
         os.remove(os.path.join(sta_dir, f"logic_dash_core.{rc}.spef"))
 
@@ -349,12 +383,12 @@ BLACKBOX_OK = re.compile(r"^Warning: logic_dash_core\.nl\.v line \d+, module "
                          r"Creating black box for \S+\.$")
 
 
-def parse_sta(a, sta_dir, s0, s1, unannotated):
+def parse_sta(a, sta_dir, s0, s1, unannotated, pdk):
     out = {}
-    hp = os.path.join(sta_dir, "netlist.sha256")
-    nl = a.path("final", "nl", "logic_dash_core.nl.v")
-    if not os.path.isfile(hp) or not os.path.isfile(nl) or open(hp).read().strip() != sha256(nl):
-        a.miss(f"targeted STA logs in {sta_dir} were not produced from this run's netlist (netlist.sha256)")
+    with open(os.path.join(sta_dir, "manifest.json")) as f:
+        recorded = json.load(f)
+    if recorded != sta_manifest(a, sta_dir, pdk):
+        a.miss(f"targeted STA manifest mismatch in {sta_dir}")
         return out
     for c in CORNERS:
         p = os.path.join(sta_dir, f"interstage-{c}.log")
@@ -382,6 +416,10 @@ def parse_sta(a, sta_dir, s0, s1, unannotated):
             kind = re.search(r"^Path Type: (min|max)", b, re.M)
             m = re.search(r"^\s*(-?\d+\.\d+)\s+slack \((MET|VIOLATED)\)", b, re.M)
             if kind and m:
+                if kind.group(1) in found:
+                    a.miss(f"{c}: duplicate {kind.group(1)} targeted path")
+                if m.group(2) == "VIOLATED":
+                    a.fail(f"{c}: targeted {kind.group(1)} path violated")
                 found[kind.group(1)] = float(m.group(1))
         if set(found) != {"min", "max"}:
             a.miss(f"targeted STA log for {c} lacks the min and max {s0} -> {s1} paths")
@@ -396,8 +434,10 @@ def main():
     ap.add_argument("run")
     ap.add_argument("--sta-dir")
     ap.add_argument("--run-sta", action="store_true")
-    ap.add_argument("--pdk", default=os.path.expanduser("~/.local/share/logic-dash-eda/pdk"))
+    ap.add_argument("--pdk", default=os.environ.get("PDK_ROOT") or os.path.expanduser("~/.local/share/logic-dash-eda/pdk"))
     args = ap.parse_args()
+    if args.run_sta and not args.sta_dir:
+        ap.error("--run-sta requires --sta-dir pointing to a new directory")
     a = Audit(args.run)
     print(f"Audit of {os.path.abspath(args.run)}")
     global STA_POST
@@ -484,6 +524,8 @@ def main():
     if pt is not None and all(powers.get(c) for c in CORNERS):
         match = [c for c in CORNERS if abs(powers[c]["total"] - pt) < 1e-9]
         print(f"  metrics.json power__total = {pt*1e3:.4f} mW matches corner(s) {match or 'none'}")
+        if not match:
+            a.fail("power__total does not match any corner")
 
     print("\n== Signoff metrics (final/metrics.json)")
     gates = {"route__drc_errors": 0, "magic__drc_error__count": 0, "klayout__drc_error__count": 0,
@@ -498,10 +540,11 @@ def main():
         if v is not None and v != want:
             a.fail(f"{k} = {v}, expected {want}")
     for k in ("design__die__area", "design__instance__area", "design__instance__utilization",
-              "design__instance__count__hold_buffer", "design__instance__count__class:sequential_cell",
+              "design__instance__count__class:sequential_cell",
               "clock__skew__worst_hold", "clock__skew__worst_setup", "timing__unannotated_net__count",
               "ir__drop__worst"):
         print(f"  {k} {metric(k)}")
+    print(f"  hold buffers reported by last repair pass: {metric('design__instance__count__hold_buffer')}")
 
     print(f"\n== {SYNC_OWNER} stage 0 -> stage 1 hold path")
     path = nl["path"] if nl else None
@@ -527,7 +570,7 @@ def main():
         if args.sta_dir:
             if args.run_sta:
                 run_sta(a, args.sta_dir, s0, s1, args.pdk)
-            direct = parse_sta(a, args.sta_dir, s0, s1, unannotated)
+            direct = parse_sta(a, args.sta_dir, s0, s1, unannotated, args.pdk)
             print("  targeted OpenSTA (routed netlist, matching SPEF, signoff SDC, propagated clock):")
             for c in CORNERS:
                 if c not in direct:
@@ -558,4 +601,8 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except (OSError, json.JSONDecodeError) as exc:
+        print(f"RESULT: EVIDENCE INCOMPLETE ({exc})")
+        sys.exit(2)

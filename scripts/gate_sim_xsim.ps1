@@ -13,7 +13,16 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
-New-Item -ItemType Directory -Force $Out | Out-Null
+$used = @{}
+foreach ($arg in $PlusArgs) {
+    if ($arg -cnotmatch '\A\+(?:(?:CYCLES|RESET_CYCLES|INJECT|INJECT_BIT|PRESS2?_(?:BTN|AT|LEN))=[0-9]{1,9}|INJECT_X|VCD=[a-zA-Z0-9_.-]{1,120}\.vcd)\z') {
+        throw "Invalid plusarg: $arg"
+    }
+    $key = $arg.Split('=')[0]
+    if ($used.ContainsKey($key)) { throw "Duplicate plusarg: $key" }
+    $used[$key] = $true
+}
+New-Item -ItemType Directory $Out | Out-Null
 $Out = (Resolve-Path $Out).Path
 $Netlist = (Resolve-Path $Netlist).Path
 
@@ -55,6 +64,8 @@ try {
     # Quote each plusarg inside one cmd command line.
     $plus = ($PlusArgs | ForEach-Object { "-testplusarg `"$($_.TrimStart('+'))`"" }) -join ' '
     cmd /c "`"$Vivado/xsim.bat`" tb_gate_tmds -R -log xsim.log $plus" | Out-Null
+    if ($LASTEXITCODE) { throw "xsim exited with status $LASTEXITCODE" }
     Select-String -Path xsim.log -Pattern 'tb_gate_tmds:|MISMATCH|RTL UNKNOWN|rtl game state|rtl press|GATE-LEVEL' | ForEach-Object { $_.Line }
-    if (-not (Select-String -Path xsim.log -Pattern '^GATE-LEVEL PASS' -Quiet)) { exit 1 }
+    if ((Select-String -Path xsim.log -Pattern '^(GATE-LEVEL FAIL|MISMATCH|RTL UNKNOWN|ERROR|FATAL)' -Quiet) -or
+        -not (Select-String -Path xsim.log -Pattern '^GATE-LEVEL PASS: 0 mismatches, 0 unknowns$' -Quiet)) { throw 'Gate comparison failed' }
 } finally { Pop-Location }

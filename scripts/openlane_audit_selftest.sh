@@ -25,7 +25,12 @@ cp -r "$run/final/metrics.json" "$run/final/nl" "$base/final/"
 for d in "$run"/*-openroad-sta*; do
     rsync -a --exclude '*.sdf' --exclude '*.lib' --exclude 'sta.log' "$d" "$base/"
 done
-[[ -n $sta ]] && rsync -a --include 'interstage-*' --include 'netlist.sha256' --exclude '*' "$sta/" "$base/sta/"
+if [[ -n $sta ]]; then
+    mkdir -p "$scratch/src" || exit 2
+    cp "$run/../../src/sky130_core.sdc" "$scratch/src/" || exit 2
+    cp -r "$run/final/spef" "$base/final/" || exit 2
+    rsync -a --include 'interstage-*' --include 'manifest.json' --exclude '*' "$sta/" "$base/sta/" || exit 2
+fi
 
 # A hold violation reported consistently in metrics.json and summary.rpt.
 hold_violation() {
@@ -49,13 +54,17 @@ PY
 
 check() {  # name expected_status defect-command
     local name=$1 want=$2; shift 2
-    local dir="$scratch/$name"
-    cp -a "$base" "$dir"
-    (cd "$dir" && eval "$@")
+    local dir="$scratch/runs/$name"
+    mkdir -p "$scratch/runs" || exit 2
+    cp -a "$base" "$dir" || exit 2
+    (cd "$dir" && eval "$@") || { echo "Cannot apply defect $name"; exit 2; }
     local extra=(); [[ -d $dir/sta ]] && extra=(--sta-dir "$dir/sta")
     python3 "$here/openlane_summary.py" "$dir" "${extra[@]}" > "$scratch/$name.log" 2>&1
     local got=$?
-    local verdict=ok; [[ $got == "$want" ]] || { verdict=WRONG; fails=$((fails+1)); }
+    local verdict=ok
+    if [[ $got != "$want" ]] || ! grep -q '^RESULT:' "$scratch/$name.log"; then
+        verdict=WRONG; fails=$((fails+1))
+    fi
     echo "== case $name: defect '$*' -> exit $got (expected $want) $verdict"
     grep -E '!! |^RESULT' "$scratch/$name.log" | sed 's/^/   /'
     if [[ -n $old ]]; then
@@ -71,18 +80,38 @@ check() {  # name expected_status defect-command
 check intact 0 true
 check missing_report 2 "rm $post/max_ss_100C_1v60/checks.rpt"
 check missing_corner 2 "rm -r $post/nom_ss_100C_1v60"
-check endpoint_renamed 1 "sed -i 's#^  _8408_/D\$#  _8409_/D#' $post/min_ff_n40C_1v95/checks.rpt"
+check endpoint_renamed 1 "sed -i '/^Warning: There are 3 unconstrained endpoints/{n;s#.*#  bogus/D#;}' $post/min_ff_n40C_1v95/checks.rpt"
 check endpoint_record_dropped 1 "sed -i '/^Warning: There are 3 unconstrained endpoints/,+3d' $post/nom_tt_025C_1v80/checks.rpt"
 check power_row_corrupt 2 "sed -i 's/^Total .*/Total  garbage/' $post/max_tt_025C_1v80/power.rpt"
 check metric_missing 2 "python3 -c \"import json;p='final/metrics.json';m=json.load(open(p));m.pop('timing__hold__ws__corner:min_ff_n40C_1v95');json.dump(m,open(p,'w'))\""
-check count_mismatch 1 "sed -i 's/^max slew violation count 28/max slew violation count 27/' $post/max_ss_100C_1v60/checks.rpt"
+check count_mismatch 1 "sed -i 's/^max slew violation count .*/max slew violation count 99999/' $post/max_ss_100C_1v60/checks.rpt"
 check metric_nan 2 "python3 -c \"import json;p='final/metrics.json';m=json.load(open(p));m['timing__setup__ws__corner:max_ss_100C_1v60']=float('nan');json.dump(m,open(p,'w'))\""
 check hold_violation 1 hold_violation
+check summary_nan 2 "sed -i -E 's/^(│ nom_tt[^│]*│)[^│]*/\\1 NaN /' $post/summary.rpt"
+check extra_corner 1 "sed -i '/^│ nom_tt/{p;s/nom_tt/bogus/;}' $post/summary.rpt"
+check mislabeled_hold 2 "sed -i 's/Path Type: min/Path Type: max/' $post/min_ff_n40C_1v95/min.rpt"
+check listed_hold_violation 1 "if [[ -d sta ]]; then mv sta unused; fi; sed -i '/endless_button.sync_ff\\[0\\]/,/slack (MET)/s/slack (MET)/slack (VIOLATED)/' $post/min_ff_n40C_1v95/min.rpt"
+check corrupt_total 1 "sed -i -E 's/^(Total +)[^ ]+/\\10.333/' $post/max_ss_100C_1v60/power.rpt"
 if [[ -n $sta ]]; then
-    check sta_slack_tampered 1 "sed -i -E 's/^( +)0\.293784( +slack)/\\10.293000\\2/' sta/interstage-min_ff_n40C_1v95.log"
+    # Model a bad tool output that was already present when hashes were recorded.
+    refresh_log() {
+        python3 - "$1" <<'PY'
+import hashlib, json, sys
+name = "interstage-" + sys.argv[1] + ".log"
+manifest = json.load(open("sta/manifest.json"))
+manifest[name] = hashlib.sha256(open("sta/" + name, "rb").read()).hexdigest()
+json.dump(manifest, open("sta/manifest.json", "w"))
+PY
+    }
+    check sta_slack_tampered 2 "sed -i 's/slack (MET)/slack (VIOLATED)/' sta/interstage-min_ff_n40C_1v95.log"
     check sta_log_missing 2 "rm sta/interstage-nom_tt_025C_1v80.log"
-    check sta_stale_netlist 2 "echo 0000 > sta/netlist.sha256"
-    check sta_unexpected_warning 2 "echo 'Warning: logic_dash_core.max.spef line 9, net foo not found.' >> sta/interstage-max_ss_100C_1v60.log"
+    check sta_stale_netlist 2 "echo '// stale' >> final/nl/logic_dash_core.nl.v"
+    check sta_stale_spef 2 "echo '// stale' >> final/spef/min/logic_dash_core.min.spef"
+    check sta_stale_tcl 2 "echo '# stale' >> sta/interstage-max_ss_100C_1v60.tcl"
+    check sta_unexpected_warning 2 "echo 'Warning: logic_dash_core.max.spef line 9, net foo not found.' >> sta/interstage-max_ss_100C_1v60.log && refresh_log max_ss_100C_1v60"
+    check sta_duplicate_path 2 "sed -n '/^Startpoint:/,\$p' sta/interstage-min_ff_n40C_1v95.log > duplicate && cat duplicate >> sta/interstage-min_ff_n40C_1v95.log && refresh_log min_ff_n40C_1v95"
+    check sta_violated 1 "sed -i 's/slack (MET)/slack (VIOLATED)/' sta/interstage-min_ff_n40C_1v95.log && refresh_log min_ff_n40C_1v95"
+    check sta_stale_sdc 2 "echo '# stale' >> ../../src/sky130_core.sdc"
 fi
 
 echo
