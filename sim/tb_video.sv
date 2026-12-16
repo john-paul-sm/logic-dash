@@ -14,6 +14,8 @@ module tb_video;
     logic [7:0] prev_data;
     logic [1:0] prev_ctrl;
     bit prev_enable;
+    bit expected_xor, expected_invert;
+    int payload_balance;
     initial begin
         codes[0]=10'b1101010100; codes[1]=10'b0010101011;
         codes[2]=10'b0101010100; codes[3]=10'b1010101011;
@@ -22,6 +24,13 @@ module tb_video;
         rst=0;
         for (int i=0; i<800*525; i++) begin
             if (x !== 10'(i%800) || y !== 10'(i/800)) $fatal(1,"Raster order");
+            // Counts alone cannot detect a translated sync pulse or frame enable.
+            if (active !== (i%800 < 640 && i/800 < 480) ||
+                hsync !== !(i%800 inside {[656:751]}) ||
+                vsync !== !(i/800 inside {[490:491]}) ||
+                frame_tick !== (i == 384000))
+                $fatal(1,"Raster control at (%0d,%0d): active=%b hs=%b vs=%b tick=%b",
+                       x,y,active,hsync,vsync,frame_tick);
             if (active) active_count++;
             if (!hsync) low_h++;
             if (!vsync) low_v++;
@@ -44,6 +53,16 @@ module tb_video;
                     qm = symbol[7:0] ^ {8{symbol[9]}};
                     decoded_data = qm ^ (qm<<1) ^ { {7{!symbol[8]}},1'b0 };
                     if (decoded_data !== prev_data) $fatal(1,"TMDS decode");
+                    // Decoding alone accepts either invert flag if the payload
+                    // is complemented with it. Check the choice independently
+                    // using the full running ones-minus-zeros difference.
+                    expected_xor = $countones(prev_data) < 4 ||
+                                   ($countones(prev_data) == 4 && prev_data[0]);
+                    payload_balance = 2*$countones(qm)-8;
+                    expected_invert = (disparity == 0 || payload_balance == 0)
+                                      ? !expected_xor : (disparity * payload_balance > 0);
+                    if (symbol[9:8] !== {expected_invert,expected_xor})
+                        $fatal(1,"TMDS flags for %h at disparity %0d",prev_data,disparity);
                     disparity += 2*$countones(symbol)-10;
                     if (disparity < -8 || disparity > 8) $fatal(1,"TMDS disparity");
                 end

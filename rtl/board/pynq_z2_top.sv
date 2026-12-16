@@ -108,7 +108,8 @@ module pynq_z2_top (
     logic de_q, hs_q, vs_q;
 
     // Delay the timing signals one cycle so they line up with the rendered RGB.
-    always_ff @(posedge clk) {de_q,hs_q,vs_q} <= {active,hsync,vsync};
+    // Reset holds the raster at (0,0). Only the first post-reset sample is valid.
+    always_ff @(posedge clk) {de_q,hs_q,vs_q} <= {active && !rst,hsync,vsync};
 
     // The lanes go blue, green, red. Blue also carries sync during blanking.
     for (genvar i=0; i<3; i++) begin : channels

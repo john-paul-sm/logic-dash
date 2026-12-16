@@ -188,6 +188,75 @@ module tb_game;
         start_endless_run();
         start_run();
     endtask
+    task automatic check_event_priority;
+        section_t preview;
+        start_run();
+        // The event is sampled on the update edge itself. No held level
+        // or pending event can mask a missing same-cycle bypass.
+        action_press = 1;
+        frame_tick = 1;
+        @(negedge clk);
+        action_press = 0;
+        frame_tick = 0;
+        if (velocity !== -42 || dut.pos_q !== 1590 || dut.action_pending !== 0)
+            $fatal(1,"Same-edge jump missed or retained");
+
+        // A second tap is remembered between updates, then expires in air.
+        action_press = 1;
+        @(negedge clk);
+        action_press = 0;
+        if (dut.action_pending !== 1 || dut.pos_q !== 1590)
+            $fatal(1,"Between-frame tap changed motion or was lost");
+        frame();
+        if (dut.action_pending !== 0 || velocity !== -40 || dut.pos_q !== 1550)
+            $fatal(1,"Airborne tap must expire on the next update");
+        repeat (42) frame();
+        if (state !== PLAY || dut.pos_q !== 1632 || velocity !== 0)
+            $fatal(1,"Airborne tap unexpectedly retriggered on landing");
+
+        // Start a jump 144 pixels before tile 16. On step 40 the bottom
+        // is 386. Both edge floors (399,401) clear it, the apex (385) does not.
+        start_run();
+        repeat (52) frame();
+        if (player_x !== 368) $fatal(1,"Apex setup");
+        action_held = 1;
+        frame();
+        action_held = 0;
+        repeat (38) frame();
+        if (state !== PLAY || player_x !== 524 || dut.next_y !== 378)
+            $fatal(1,"Unexpected trajectory before spike tip");
+        frame();
+        if (state !== CRASH || player_x !== 524)
+            $fatal(1,"Interior spike contact must freeze x at 524");
+
+        // Seven idle ticks select a WAVE first section from the reset seed.
+        rst = 1;
+        frame();
+        rst = 0;
+        repeat (7) frame();
+        restart_press = 1;
+        endless_press = 1;
+        frame();
+        restart_press = 0;
+        endless_press = 0;
+        if (state !== PLAY || endless !== 1 || mode !== WAVE || player_x !== 0)
+            $fatal(1,"Endless must win simultaneous start requests");
+        preview = upcoming_section;
+        repeat (235) begin
+            action_held = 1;
+            frame();
+            action_held = 0;
+            frame();
+        end
+        repeat (41) frame();
+        if (state !== PLAY || player_x !== 2044 || player_y !== 404 ||
+            dut.next_y !== 408 || dut.hit !== 1 || dut.section_wrap !== 1)
+            $fatal(1,"Did not exercise simultaneous floor contact and portal");
+        frame();
+        if (state !== PLAY || section !== preview || player_x !== 0 || velocity !== 0 ||
+            player_y !== (preview.mode == CUBE ? 408 : 240))
+            $fatal(1,"Endless portal must win over contact and restore entry pose");
+    endtask
     int target, frames, old_y, expected_y [0:END_X], jumps;
     bit climbing, spun, was_grounded, saw_climb, saw_dive;
     initial begin
@@ -195,6 +264,8 @@ module tb_game;
         frame();
         rst = 0;
         if (state !== READY) $fatal(1,"Power-up screen");
+        expect_pixel(166, 199, 24'hf3f4ec); // First column of L
+        expect_pixel(170, 199, 24'h121c32); // Adjacent unlit glyph column
         expect_pixel(18, 20, 24'h0c1426);
         expect_pixel(94, 23, 24'h0c1426);
         expect_pixel(95, 23, 24'h30415c);
@@ -277,6 +348,7 @@ module tb_game;
         if (player_x != END_X || state !== COMPLETE) $fatal(1,"Finish must wait");
         start_run();
         check_endless();
+        check_event_priority();
         $display("PASS tb_game");
         $finish;
     end

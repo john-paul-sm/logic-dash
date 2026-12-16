@@ -1,6 +1,14 @@
 # Standalone XSim tests. Start this script with Vivado in batch mode.
 set root [file normalize [file join [file dirname [info script]] ..]]
 set frames [expr {[lsearch -exact $argv frames] >= 0}]
+set tops {tb_game tb_video tb_board tb_inputs}
+set selected {}
+foreach arg $argv {
+    if {$arg eq "frames"} continue
+    if {$arg ni $tops} {error "Unknown test option: $arg"}
+    lappend selected $arg
+}
+if {[llength $selected]} {set tops $selected}
 set dir [file join $root build sim]
 file mkdir $dir
 cd $dir
@@ -17,9 +25,9 @@ set files [concat [list [file join $root rtl game dash_pkg.sv] \
                   [glob [file join $root sim *.sv]]]
 run_tool xvlog -sv {*}$files
 run_tool xvlog [file join $::env(XILINX_VIVADO) data verilog src glbl.v]
-foreach top {tb_game tb_video tb_board} {
+foreach top $tops {
     set libs {}
-    if {$top eq "tb_board"} {set libs [list -top glbl -L unisims_ver -L secureip]}
+    if {$top in {tb_board tb_inputs}} {set libs [list -top glbl -L unisims_ver -L secureip]}
     run_tool xelab -top $top {*}$libs -snapshot $top -timescale 1ns/1ps
     set extra {}
     if {$frames && $top eq "tb_game"} {set extra [list -testplusarg frames]}
