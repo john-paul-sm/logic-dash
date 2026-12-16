@@ -5,7 +5,14 @@ cd "$(dirname "$0")/.."
 case "${1:-game}" in
     game) top=dash_game; sources=(rtl/game/dash_level.sv rtl/game/dash_game.sv) ;;
     renderer) top=dash_renderer; sources=(rtl/video/dash_{sprite,text,renderer}.sv) ;;
-    *) echo "Usage: bash scripts/synth_game.sh [game|renderer]" >&2; exit 1 ;;
+    core)
+        top=logic_dash_player_top
+        sources=(rtl/game/dash_game.sv rtl/video/dash_{sprite,text,renderer}.sv
+                 sim/player/logic_dash_player_top.sv)
+        # Phase 3 has no separate level ROM. Keep the same boundary for comparison.
+        if [[ -f rtl/game/dash_level.sv ]]; then sources=(rtl/game/dash_level.sv "${sources[@]}"); fi
+        ;;
+    *) echo "Usage: bash scripts/synth_game.sh [game|renderer|core]" >&2; exit 1 ;;
 esac
 out="$PWD/build/sky130-${top#dash_}"
 lib="${PDK_ROOT:-$HOME/.local/share/logic-dash-eda/pdk}/sky130A/libs.ref/sky130_fd_sc_hd/lib/sky130_fd_sc_hd__tt_025C_1v80.lib"

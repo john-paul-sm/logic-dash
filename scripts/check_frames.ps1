@@ -1,4 +1,7 @@
-param([string]$Directory = (Join-Path $PSScriptRoot '../build/sim'))
+param(
+    [string]$Directory = (Join-Path $PSScriptRoot '../build/sim'),
+    [switch]$Trace
+)
 
 # Binary P6 captures from tb_game at ebcbb49. Review visual changes before
 # replacing these digests. Missing files must fail as well as changed bytes.
@@ -17,3 +20,18 @@ foreach ($name in $expected.Keys) {
     if ($actual -ne $expected[$name]) { throw "Changed capture $file (SHA256 $actual)" }
 }
 Write-Output 'PASS all six frame hashes match ebcbb49'
+
+if ($Trace) {
+    # Normalize to the original XSim CRLF line endings.
+    $records = Get-Content -LiteralPath (Join-Path $Directory 'game.trace')
+    if ($records.Count -ne 15829) { throw "Expected 15829 commits, got $($records.Count)" }
+    $bytes = [Text.Encoding]::ASCII.GetBytes(($records -join "`r`n") + "`r`n")
+    $stream = [IO.MemoryStream]::new($bytes)
+    try {
+        $hash = (Get-FileHash -InputStream $stream -Algorithm SHA256).Hash
+    } finally { $stream.Dispose() }
+    if ($hash -ne '5C7782DAFFBB0B5B28F55FA942CB3F273ADD5082029FEF9A4F47777F3275D2AE') {
+        throw "Gameplay differs from Phase 3 (SHA256 $hash)"
+    }
+    Write-Output 'PASS all 15829 gameplay records match Phase 3'
+}

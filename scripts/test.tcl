@@ -1,7 +1,7 @@
 # Standalone XSim tests. Start this script with Vivado in batch mode.
 set root [file normalize [file join [file dirname [info script]] ..]]
 set frames [expr {[lsearch -exact $argv frames] >= 0}]
-set tops {tb_level tb_game tb_video tb_board tb_inputs}
+set tops {tb_level tb_game tb_frame_commit tb_video tb_board tb_inputs}
 set selected {}
 foreach arg $argv {
     if {$arg in {frames trace}} continue
