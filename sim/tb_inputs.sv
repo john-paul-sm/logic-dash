@@ -27,6 +27,12 @@ module tb_inputs;
         wait (board.frame_tick === 1);
         @(posedge board.clk);
         @(negedge board.clk);
+        if (board.busy !== 1) $fatal(1,"No game update at vertical blanking");
+        repeat (5) begin
+            if (board.active !== 0) $fatal(1,"Collision reads during scanout");
+            @(negedge board.clk);
+        end
+        if (board.busy !== 0) $fatal(1,"Update missed its deadline");
     endtask
 
     initial begin

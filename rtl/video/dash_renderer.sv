@@ -7,7 +7,7 @@ module dash_renderer #(parameter bit KEYBOARD = 0) (
     input logic [8:0] trail_y,
     input logic endless,
     input dash_pkg::section_t section,
-    input dash_pkg::section_t upcoming_section,
+    input dash_pkg::terrain_t level_tile,
     input dash_pkg::state_t state,
     input dash_pkg::fixed_t velocity,
     input logic [2:0] cube_angle,
@@ -30,7 +30,7 @@ module dash_renderer #(parameter bit KEYBOARD = 0) (
 
     logic [9:0] x1, y1, fill1;
     world_t wx1;
-    section_t section1, upcoming1;
+    section_t section1;
     state_t state1;
     fixed_t velocity1;
     logic [2:0] angle1;
@@ -43,7 +43,6 @@ module dash_renderer #(parameter bit KEYBOARD = 0) (
         y1 <= y;
         wx1 <= world_x;
         section1 <= section;
-        upcoming1 <= upcoming_section;
         endless1 <= endless;
         state1 <= state;
         velocity1 <= velocity;
@@ -78,7 +77,8 @@ module dash_renderer #(parameter bit KEYBOARD = 0) (
     logic trail2, center2, body2, detail2, ink2;
     logic bar2, filled2, panel2, crash2;
     always_ff @(posedge clk) begin
-        tile2 <= course_terrain(wx1, endless1, section1, upcoming1);
+        // The level ROM reads world_x in parallel with stage 1.
+        tile2 <= level_tile;
         mode2 <= section1.mode;
         y2 <= y1;
         portal2 <= endless1 ? (section_pixel <= 6 || section_pixel >= SECTION_WIDTH-6) :

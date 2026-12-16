@@ -1,10 +1,10 @@
 # Standalone XSim tests. Start this script with Vivado in batch mode.
 set root [file normalize [file join [file dirname [info script]] ..]]
 set frames [expr {[lsearch -exact $argv frames] >= 0}]
-set tops {tb_game tb_video tb_board tb_inputs}
+set tops {tb_level tb_game tb_video tb_board tb_inputs}
 set selected {}
 foreach arg $argv {
-    if {$arg eq "frames"} continue
+    if {$arg in {frames trace}} continue
     if {$arg ni $tops} {error "Unknown test option: $arg"}
     lappend selected $arg
 }
@@ -18,7 +18,7 @@ proc run_tool {tool args} {
     # Vivado tools may print informational messages to stderr.
     puts [exec {*}$exe {*}$args 2>@1]
 }
-set files [concat [list [file join $root rtl game dash_pkg.sv] \
+set files [concat [list [file join $root rtl game dash_pkg.sv] [file join $root rtl game dash_level.sv] \
                         [file join $root rtl game dash_game.sv]] \
                   [glob [file join $root rtl video *.sv]] \
                   [glob [file join $root rtl board *.sv]] \
@@ -31,6 +31,7 @@ foreach top $tops {
     run_tool xelab -top $top {*}$libs -snapshot $top -timescale 1ns/1ps
     set extra {}
     if {$frames && $top eq "tb_game"} {set extra [list -testplusarg frames]}
+    if {"trace" in $argv && $top eq "tb_game"} {lappend extra -testplusarg trace}
     run_tool xsim $top -runall {*}$extra -log ${top}.log
     set f [open ${top}.log r]
     set result [read $f]

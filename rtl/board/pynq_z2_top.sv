@@ -59,6 +59,8 @@ module pynq_z2_top (
 
     state_t state;
     section_t section, upcoming_section;
+    terrain_t level_tile;
+    wire busy;
     wire endless;
     world_t player_x, world_x;
     wire [8:0] player_y, trail_y;
@@ -73,7 +75,9 @@ module pynq_z2_top (
         .action_press,
         .restart_press,
         .endless_press,
-        .trail_query_x(world_x),
+        .query_x(world_x),
+        .busy,
+        .level_tile,
         .trail_y,
         .state,
         .mode(),
@@ -97,7 +101,7 @@ module pynq_z2_top (
         .trail_y,
         .endless,
         .section,
-        .upcoming_section,
+        .level_tile,
         .state,
         .velocity,
         .cube_angle,

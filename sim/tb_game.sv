@@ -15,16 +15,20 @@ module tb_game;
     logic [9:0] x=0, y=0;
     world_t world_x;
     logic [23:0] rgb;
+    terrain_t level_tile;
+    logic busy;
     bit capturing;
-    dash_game dut (.trail_query_x(capturing ? world_x : trail_query_x), .*);
+    dash_game dut (.query_x(capturing ? world_x : trail_query_x), .*);
     dash_renderer renderer (.*);
 
     task automatic expect_pixel(input int col, input int row, input logic [23:0] expected);
         @(negedge clk);
+        capturing = 1;
         x = 10'(col);
         y = 10'(row);
         repeat (RENDER_STAGES) @(posedge clk);
         #1;
+        capturing = 0;
         if (rgb !== expected) $fatal(1,"Pixel (%0d,%0d): expected %h, got %h",col,row,expected,rgb);
     endtask
 
@@ -54,9 +58,36 @@ module tb_game;
         end
     endtask
 
+    // Compare at architectural commit, not the earlier input sampling edge.
+    int trace_fd;
+    initial if ($test$plusargs("trace")) begin
+        trace_fd = $fopen("game.trace","w");
+        if (!trace_fd) $fatal(1,"Cannot open game.trace");
+    end
+    // Pending events may change while busy. The architectural snapshot may not.
+    wire [71:0] snapshot = {state,endless,section,upcoming_section,player_x,
+        dut.pos_q,velocity,cube_angle,dut.spin_div,dut.shuffle_state,dut.remaining_modes};
+    logic [71:0] before_update;
+    always @(posedge clk) begin
+        if (frame_tick && !rst) before_update <= snapshot;
+        if (!rst && busy && snapshot !== before_update)
+            $fatal(1,"Game state changed before commit");
+        if (!rst && frame_tick && busy) $fatal(1,"Overlapping frame requests");
+    end
+    task automatic finish_frame;
+        if (!rst) begin
+            repeat (5) begin
+                if (busy !== 1) $fatal(1,"Game update ended early");
+                @(negedge clk);
+            end
+        end
+        if (busy !== 0) $fatal(1,"Game update missed deadline");
+        if (trace_fd) $fdisplay(trace_fd,"%h",{snapshot,dut.action_pending,dut.restart_pending,dut.endless_pending});
+    endtask
     task automatic frame;
         @(negedge clk); frame_tick = 1;
         @(negedge clk); frame_tick = 0;
+        finish_frame();
     endtask
     task automatic start_run;
         // A debounced press can arrive and end between game updates.
@@ -220,6 +251,7 @@ module tb_game;
         @(negedge clk);
         action_press = 0;
         frame_tick = 0;
+        finish_frame();
         if (velocity !== -42 || dut.pos_q !== 1590 || dut.action_pending !== 0)
             $fatal(1,"Same-edge jump missed or retained");
 
@@ -258,9 +290,12 @@ module tb_game;
         repeat (7) frame();
         restart_press = 1;
         endless_press = 1;
-        frame();
+        frame_tick = 1;
+        @(negedge clk);
+        frame_tick = 0;
         restart_press = 0;
         endless_press = 0;
+        finish_frame();
         if (state !== PLAY || endless !== 1 || mode !== WAVE || player_x !== 0)
             $fatal(1,"Endless must win simultaneous start requests");
         preview = upcoming_section;
@@ -272,12 +307,41 @@ module tb_game;
         end
         repeat (41) frame();
         if (state !== PLAY || player_x !== 2044 || player_y !== 404 ||
-            dut.next_y !== 408 || dut.hit !== 1 || dut.section_wrap !== 1)
+            dut.next_y !== 408 || dut.section_wrap !== 1)
             $fatal(1,"Did not exercise simultaneous floor contact and portal");
         frame();
+        if (dut.hit !== 1) $fatal(1,"Expected contact on portal transaction");
         if (state !== PLAY || section !== preview || player_x !== 0 || velocity !== 0 ||
             player_y !== (preview.mode == CUBE ? 408 : 240))
             $fatal(1,"Endless portal must win over contact and restore entry pose");
+    endtask
+    task automatic check_scheduler;
+        start_run();
+        frame_tick = 1;
+        @(negedge clk);
+        frame_tick = 0;
+        // A tap after capture belongs to the next transaction.
+        action_press = 1;
+        @(negedge clk);
+        action_press = 0;
+        repeat (4) @(negedge clk);
+        if (busy !== 0 || player_x !== 164 || velocity !== 0 || dut.action_pending !== 1)
+            $fatal(1,"New press leaked into the in-flight move or disappeared");
+        frame();
+        if (player_x !== 168 || velocity !== -42 || dut.action_pending !== 0)
+            $fatal(1,"Queued press not consumed on following update");
+
+        // Reset while reads are outstanding. No delayed write may survive.
+        frame_tick = 1;
+        @(negedge clk);
+        frame_tick = 0;
+        repeat (2) @(negedge clk);
+        rst = 1;
+        @(negedge clk);
+        rst = 0;
+        repeat (6) @(negedge clk);
+        if (busy !== 0 || state !== READY || player_x !== START_X || velocity !== 0)
+            $fatal(1,"Aborted move survived reset");
     endtask
     int target, frames, old_y, expected_y [0:END_X], jumps;
     bit climbing, spun, was_grounded, saw_climb, saw_dive;
@@ -371,6 +435,9 @@ module tb_game;
         start_run();
         check_endless();
         check_event_priority();
+        if (trace_fd) $fclose(trace_fd);
+        trace_fd = 0;
+        check_scheduler();
         $display("PASS tb_game");
         $finish;
     end

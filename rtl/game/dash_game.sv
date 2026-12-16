@@ -6,7 +6,9 @@ module dash_game (
     input  logic action_press,
     input  logic restart_press,
     input  logic endless_press,
-    input  dash_pkg::world_t trail_query_x,
+    input  dash_pkg::world_t query_x,
+    output dash_pkg::terrain_t level_tile,
+    output logic busy,
     output logic [8:0] trail_y,
     output dash_pkg::state_t state,
     output dash_pkg::mode_t mode,
@@ -20,10 +22,15 @@ module dash_game (
 );
     import dash_pkg::*;
 
-    fixed_t pos_q, next_pos, next_vel;
+    fixed_t pos_q, next_pos, next_vel, candidate_pos, candidate_vel;
     world_t next_x;
     logic action_pending, restart_pending, endless_pending, hit;
-    logic start_endless, start_run, section_wrap;
+    logic start_endless, start_run, held_q, section_wrap;
+    typedef enum logic [2:0] {IDLE, LEFT, RIGHT, APEX, DRAIN, COMMIT} phase_t;
+    phase_t phase;
+    logic accept;
+    assign busy = phase != IDLE;
+    assign accept = frame_tick && !busy;
     logic [1:0] spin_div;
     logic [8:0] next_y;
 
@@ -31,8 +38,6 @@ module dash_game (
     assign player_y = pos_q[10:2];
     assign next_y = next_pos[10:2];
     assign next_x = player_x + 13'(STEP_X);
-    assign start_endless = endless_pending || endless_press;
-    assign start_run = restart_pending || restart_press || start_endless;
     assign section_wrap = endless && next_x == SECTION_WIDTH;
 
     function automatic logic [2:0] mode_mask(input mode_t m);
@@ -73,7 +78,7 @@ module dash_game (
 
     always_ff @(posedge clk) begin
         if (rst) shuffle_state <= 16'h1ace;
-        else if (frame_tick)
+        else if (phase == COMMIT)
             shuffle_state <= (shuffle_state >> 1) ^ (shuffle_state[0] ? 16'hb400 : 16'h0000);
     end
 
@@ -102,32 +107,56 @@ module dash_game (
         end
     end
 
-    // Check both sides of the hitbox and any spike tip inside it.
-    // The cube and ship can land on the regular floor.
-    function automatic logic blocked(
-        input world_t wx,
-        input logic [8:0] cy,
-        input logic is_endless,
-        input section_t current,
-        input section_t upcoming
-    );
-        terrain_t t;
-        logic floor_hazard;
-        t = course_terrain(wx, is_endless, current, upcoming);
-        floor_hazard = t.spike || current.mode == WAVE ||
-                       (current.mode == SHIP && t.floor_y < FLOOR_Y);
-        return (cy <= t.roof + RADIUS) ||
-               (floor_hazard && cy + RADIUS >= t.floor_y);
-    endfunction
-
-    world_t left_x, right_x, apex_x;
+    // State and section registers remain stable until COMMIT. The renderer
+    // gives up the level port for three slots during vertical blanking.
+    world_t left_x, right_x, apex_x, level_x;
+    logic floor_hazard, blocked;
+    logic [8:0] candidate_y;
 
     assign left_x = next_x - 13'(RADIUS);
     assign right_x = next_x + 13'(RADIUS);
     assign apex_x = left_x + {8'd0, (5'd15 - left_x[4:0])};
-    assign hit = blocked(left_x, next_y, endless, section, upcoming_section) ||
-                 blocked(right_x, next_y, endless, section, upcoming_section) ||
-                 (apex_x <= right_x && blocked(apex_x, next_y, endless, section, upcoming_section));
+    always_comb begin
+        case (phase)
+            LEFT:  level_x = left_x;
+            RIGHT: level_x = right_x;
+            APEX:  level_x = apex_x;
+            default: level_x = query_x;
+        endcase
+    end
+    dash_level level (.clk, .query_x(level_x), .endless, .section, .upcoming_section, .level_tile);
+    assign candidate_y = candidate_pos[10:2];
+    assign floor_hazard = level_tile.spike || mode == WAVE ||
+                          (mode == SHIP && level_tile.floor_y < FLOOR_Y);
+    assign blocked = candidate_y <= level_tile.roof + RADIUS ||
+                     (floor_hazard && candidate_y + RADIUS >= level_tile.floor_y);
+
+    // Each response belongs to the previous clock's address. Ignore the
+    // third response when the next apex falls outside the hitbox.
+    always_ff @(posedge clk) begin
+        if (rst) begin
+            phase <= IDLE;
+            hit <= 0;
+        end else case (phase)
+            IDLE: if (accept) begin
+                start_endless <= endless_pending || endless_press;
+                start_run <= restart_pending || restart_press || endless_pending || endless_press;
+                held_q <= action_held;
+                candidate_pos <= next_pos;
+                candidate_vel <= next_vel;
+                hit <= 0;
+                phase <= LEFT;
+            end
+            LEFT: phase <= RIGHT;
+            RIGHT: begin hit <= blocked; phase <= APEX; end
+            APEX: begin hit <= hit || blocked; phase <= DRAIN; end
+            DRAIN: begin
+                hit <= hit || (apex_x <= right_x && blocked);
+                phase <= COMMIT;
+            end
+            default: phase <= IDLE;
+        endcase
+    end
 
     // Keep the zigzag behind the wave. Save one point every four pixels
     // and use the slope to fill in the gaps.
@@ -136,8 +165,8 @@ module dash_game (
     logic [9:0] sample_point;
     logic [1:0] backstep;
 
-    assign backstep = 2'd0 - trail_query_x[1:0];
-    assign sample_point = history[6'(trail_query_x[7:2] + (|trail_query_x[1:0]))];
+    assign backstep = 2'd0 - query_x[1:0];
+    assign sample_point = history[6'(query_x[7:2] + (|query_x[1:0]))];
     assign trail_y = sample_point[9] ? sample_point[8:0] + backstep
                                      : sample_point[8:0] - backstep;
 
@@ -151,9 +180,9 @@ module dash_game (
                        (!start_run && state == PLAY && section_wrap && upcoming_section.mode == WAVE);
     assign advance = !start_run && state == PLAY && !section_wrap && !hit;
     assign enter_wave = !endless && next_x == WAVE_X;
-    assign history_we = !rst && frame_tick && (seed_wave || (advance && (enter_wave || mode == WAVE)));
+    assign history_we = !rst && phase == COMMIT && (seed_wave || (advance && (enter_wave || mode == WAVE)));
     assign history_addr = seed_wave ? 6'd0 : next_x[7:2];
-    assign history_data = (seed_wave || enter_wave) ? {1'b0, 9'(ENTRY_Q/4)} : {action_held, next_y};
+    assign history_data = (seed_wave || enter_wave) ? {1'b0, 9'(ENTRY_Q/4)} : {held_q, candidate_y};
 
     always_ff @(posedge clk)
         if (history_we) history[history_addr] <= history_data;
@@ -179,10 +208,12 @@ module dash_game (
             if (restart_press) restart_pending <= 1;
             if (endless_press) endless_pending <= 1;
 
-            if (frame_tick) begin
+            if (accept) begin
                 action_pending <= 0;
                 restart_pending <= 0;
                 endless_pending <= 0;
+            end
+            if (phase == COMMIT) begin
                 if (start_run) begin
                     state <= PLAY;
                     endless <= start_endless;
@@ -208,8 +239,8 @@ module dash_game (
                     end else if (hit) state <= CRASH;
                     else begin
                         player_x <= next_x;
-                        pos_q <= next_pos;
-                        velocity <= next_vel;
+                        pos_q <= candidate_pos;
+                        velocity <= candidate_vel;
 
                         if (!endless && (next_x == SHIP_X || next_x == WAVE_X)) begin
                             section.mode <= (next_x == SHIP_X) ? SHIP : WAVE;
@@ -217,7 +248,7 @@ module dash_game (
                             velocity <= 0;
                         end
 
-                        if (mode == CUBE && next_pos < GROUND_Q) begin
+                        if (mode == CUBE && candidate_pos < GROUND_Q) begin
                             spin_div <= spin_div + 1'b1;
                             if (&spin_div) cube_angle <= cube_angle + 1'b1;
                         end else begin
