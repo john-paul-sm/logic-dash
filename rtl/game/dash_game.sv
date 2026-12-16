@@ -141,19 +141,22 @@ module dash_game (
     assign trail_y = sample_point[9] ? sample_point[8:0] + backstep
                                      : sample_point[8:0] - backstep;
 
-    always_ff @(posedge clk) begin
-        if (!rst && frame_tick) begin
-            if ((start_endless && first_mode == WAVE) ||
-                (!start_run && state == PLAY && section_wrap && upcoming_section.mode == WAVE))
-                history[0] <= {1'b0, 9'(ENTRY_Q/4)};
-            else if (!start_run && state == PLAY && !section_wrap && !hit) begin
-                if (!endless && next_x == WAVE_X)
-                    history[next_x[7:2]] <= {1'b0, 9'(ENTRY_Q/4)};
-                else if (mode == WAVE)
-                    history[next_x[7:2]] <= {action_held, next_y};
-            end
-        end
-    end
+    // Select the write transaction before the array so synthesis sees one
+    // synchronous write port. The renderer still needs an asynchronous read.
+    logic seed_wave, advance, enter_wave, history_we;
+    logic [5:0] history_addr;
+    logic [9:0] history_data;
+
+    assign seed_wave = (start_endless && first_mode == WAVE) ||
+                       (!start_run && state == PLAY && section_wrap && upcoming_section.mode == WAVE);
+    assign advance = !start_run && state == PLAY && !section_wrap && !hit;
+    assign enter_wave = !endless && next_x == WAVE_X;
+    assign history_we = !rst && frame_tick && (seed_wave || (advance && (enter_wave || mode == WAVE)));
+    assign history_addr = seed_wave ? 6'd0 : next_x[7:2];
+    assign history_data = (seed_wave || enter_wave) ? {1'b0, 9'(ENTRY_Q/4)} : {action_held, next_y};
+
+    always_ff @(posedge clk)
+        if (history_we) history[history_addr] <= history_data;
 
     always_ff @(posedge clk) begin
         if (rst) begin

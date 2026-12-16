@@ -123,6 +123,8 @@ module tb_game;
         section_t preview;
         terrain_t preview_tile;
         int expected_y, target;
+        // Uncompressed reference. No ring addresses or RTL backstep arithmetic.
+        int wave_y [0:SECTION_WIDTH-1];
         bit climbing;
 
         bag = 0;
@@ -145,6 +147,7 @@ module tb_game;
             if (player_y !== 9'(expected_y) || velocity !== 0 || cube_angle !== 0)
                 $fatal(1,"Unsafe endless entry pose in section %0d",index);
             if (mode == WAVE) begin
+                wave_y[0] = 240;
                 trail_query_x = 0;
                 #1;
                 if (trail_y !== player_y) $fatal(1,"Wave history did not reset at the portal");
@@ -174,6 +177,19 @@ module tb_game;
                            index,mode,player_x,player_y);
                 if (player_x !== world_t'(((step+1) % SECTION_FRAMES)*STEP_X))
                     $fatal(1,"Endless position did not wrap at the portal");
+                if (prior_mode == WAVE && step < SECTION_FRAMES-1) begin
+                    for (int j=1; j<=STEP_X; j++)
+                        wave_y[step*STEP_X+j] = wave_y[step*STEP_X] + (action_held ? -j : j);
+                    if (player_y !== wave_y[player_x])
+                        $fatal(1,"Endless wave position at x=%0d",player_x);
+                    for (int d=0; d<=PLAYER_X && d<=player_x; d++) begin
+                        trail_query_x = world_t'(player_x-d);
+                        #1;
+                        if (trail_y !== wave_y[trail_query_x])
+                            $fatal(1,"Endless trail section=%0d x=%0d query=%0d expected=%0d got=%0d",
+                                   index,player_x,trail_query_x,wave_y[trail_query_x],trail_y);
+                    end
+                end
             end
             if (section !== preview ||
                 course_terrain(13'd640, endless, section, upcoming_section) !== preview_tile)
