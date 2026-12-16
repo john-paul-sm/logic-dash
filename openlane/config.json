@@ -1,0 +1,10 @@
+{
+    "DESIGN_NAME": "logic_dash_core",
+    "VERILOG_FILES": "dir::src/logic_dash_core.v",
+    "CLOCK_PORT": "clk",
+    "CLOCK_PERIOD": 39.69,
+    "PNR_SDC_FILE": "dir::src/sky130_core.sdc",
+    "SIGNOFF_SDC_FILE": "dir::src/sky130_core.sdc",
+    "RUN_POST_GRT_DESIGN_REPAIR": true,
+    "CTS_SINK_CLUSTERING_SIZE": 10
+}
