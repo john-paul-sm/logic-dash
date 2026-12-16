@@ -107,9 +107,14 @@ module pynq_z2_top (
 
     logic de_q, hs_q, vs_q;
 
-    // Delay the timing signals one cycle so they line up with the rendered RGB.
-    // Reset holds the raster at (0,0). Only the first post-reset sample is valid.
-    always_ff @(posedge clk) {de_q,hs_q,vs_q} <= {active && !rst,hsync,vsync};
+    // Flush validity on reset. The game still uses the undelayed frame_tick.
+    logic [2:0] timing_pipe [0:RENDER_STAGES-1];
+    always_ff @(posedge clk) begin
+        timing_pipe[0] <= rst ? 3'b011 : {active,hsync,vsync};
+        for (int i=1; i<RENDER_STAGES; i++)
+            timing_pipe[i] <= rst ? 3'b011 : timing_pipe[i-1];
+    end
+    assign {de_q,hs_q,vs_q} = timing_pipe[RENDER_STAGES-1];
 
     // The lanes go blue, green, red. Blue also carries sync during blanking.
     for (genvar i=0; i<3; i++) begin : channels

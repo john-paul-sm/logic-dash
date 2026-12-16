@@ -23,7 +23,8 @@ module tb_game;
         @(negedge clk);
         x = 10'(col);
         y = 10'(row);
-        @(posedge clk); #1;
+        repeat (RENDER_STAGES) @(posedge clk);
+        #1;
         if (rgb !== expected) $fatal(1,"Pixel (%0d,%0d): expected %h, got %h",col,row,expected,rgb);
     endtask
 
@@ -34,11 +35,16 @@ module tb_game;
             if (fd == 0) $fatal(1,"Cannot open frame capture");
             $fwrite(fd, "P6\n640 480\n255\n");
             capturing = 1;
-            for (int row=0; row<480; row++) begin
-                for (int col=0; col<640; col++) begin
-                    @(negedge clk);
-                    x=col; y=row;
-                    @(posedge clk); #1;
+            // Stream across row boundaries, skipping the fill cycles and
+            // draining the last pixels before the game can advance.
+            for (int i=0; i<640*480+RENDER_STAGES-1; i++) begin
+                @(negedge clk);
+                if (i < 640*480) begin
+                    x = 10'(i%640);
+                    y = 10'(i/640);
+                end
+                @(posedge clk); #1;
+                if (i >= RENDER_STAGES-1) begin
                     if ($isunknown(rgb)) $fatal(1,"Undefined visible pixel");
                     $fwrite(fd,"%c%c%c",rgb[23:16],rgb[15:8],rgb[7:0]);
                 end

@@ -5,6 +5,9 @@ package dash_pkg;
     typedef logic [12:0] world_t;
     typedef logic signed [12:0] fixed_t; // Quarter pixels so the ship can ease into a climb or dive.
 
+    // Registered stages from an input coordinate through the RGB output.
+    localparam int RENDER_STAGES = 3;
+
     localparam int PLAYER_X = 160, FLOOR_Y = 416, ROOF_Y = 64;
     localparam int START_X = PLAYER_X, SHIP_X = 2560, WAVE_X = 4960, END_X = 7360;
     localparam int STEP_X = 4, RADIUS = 8;
