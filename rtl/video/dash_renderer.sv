@@ -23,10 +23,18 @@ module dash_renderer (
     // corresponding data and game state before the next frame can change it.
     logic signed [10:0] dx, dy;
     world_t progress;
+    logic [21:0] progress_wide, progress_scaled;
+    logic [9:0] endless_fill;
     assign world_x = player_x - 13'(PLAYER_X) + x;
     assign dx = $signed({1'b0,x}) - 11'(PLAYER_X);
     assign dy = $signed({1'b0,y}) - $signed({2'b00,player_y});
     assign progress = endless ? player_x : player_x - 13'(START_X);
+    assign progress_wide = {9'b0, progress};
+    // Widen before shifting. 8191 * 512 fits in 22 bits.
+    assign progress_scaled = (progress_wide << 9) - (progress_wide << 6) + (progress_wide << 1);
+    // Keep the general scale if a future level changes the bar width.
+    assign endless_fill = PROGRESS_WIDTH == 450 ? 10'(progress_scaled >> SECTION_X_BITS)
+                      : 10'((int'(progress) * PROGRESS_WIDTH) >> SECTION_X_BITS);
 
     logic [9:0] x1, y1, fill1;
     world_t wx1;
@@ -52,8 +60,7 @@ module dash_renderer (
         near1 <= dx >= -18 && dx <= 18 && dy >= -18 && dy <= 18;
         history_valid1 <= section.mode == WAVE && (endless || world_x >= WAVE_X) && world_x <= player_x;
         trail1 <= trail_y;
-        fill1 <= endless ? 10'((int'(progress) * PROGRESS_WIDTH) >> SECTION_X_BITS)
-                         : 10'(progress >> 4);
+        fill1 <= endless ? endless_fill : 10'(progress >> 4);
     end
 
     // Stage 2. Evaluate each layer for the same sample. Only the tile,
