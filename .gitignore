@@ -21,3 +21,9 @@
 *.wdb
 *.pb
 xsim.dir/
+
+# Local notes kept out of the repository
+AGENTS.md
+PROGRESS.md
+OPTIMIZATION_STORIES.md
+HANDOFF.md
