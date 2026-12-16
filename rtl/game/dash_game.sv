@@ -160,13 +160,24 @@ module dash_game (
 
     // Keep the zigzag behind the wave. Save one point every four pixels
     // and use the slope to fill in the gaps.
-    // The ring holds 256 pixels of history and the screen shows the last 160.
-    logic [9:0] history [0:63];
+    // Both endpoints count. Entry Y is 240 and each move is +/-4 pixels,
+    // so the two low bits of every stored Y are zero.
+    localparam int HISTORY_DEPTH = PLAYER_X / STEP_X + 1;
+    logic [7:0] history [0:HISTORY_DEPTH-1];
+    logic [5:0] newest, age, read_addr;
+    world_t distance_x;
     logic [9:0] sample_point;
     logic [1:0] backstep;
 
     assign backstep = 2'd0 - query_x[1:0];
-    assign sample_point = history[6'(query_x[7:2] + (|query_x[1:0]))];
+    // Round toward the newer endpoint. Only the 160 pixels behind the
+    // player and the player column can contribute to the visible trail.
+    assign distance_x = player_x - query_x;
+    assign age = distance_x[7:2];
+    assign read_addr = (distance_x > PLAYER_X) ? 6'd0 :
+                       (newest >= age) ? newest - age :
+                       6'(HISTORY_DEPTH + newest - age);
+    assign sample_point = {history[read_addr], 2'b00};
     assign trail_y = sample_point[9] ? sample_point[8:0] + backstep
                                      : sample_point[8:0] - backstep;
 
@@ -181,11 +192,17 @@ module dash_game (
     assign advance = !start_run && state == PLAY && !section_wrap && !hit;
     assign enter_wave = !endless && next_x == WAVE_X;
     assign history_we = !rst && phase == COMMIT && (seed_wave || (advance && (enter_wave || mode == WAVE)));
-    assign history_addr = seed_wave ? 6'd0 : next_x[7:2];
+    assign history_addr = (seed_wave || enter_wave || newest == HISTORY_DEPTH-1)
+                        ? 6'd0 : newest + 6'd1;
     assign history_data = (seed_wave || enter_wave) ? {1'b0, 9'(ENTRY_Q/4)} : {held_q, candidate_y};
 
     always_ff @(posedge clk)
-        if (history_we) history[history_addr] <= history_data;
+        if (history_we) history[history_addr] <= history_data[9:2];
+
+    always_ff @(posedge clk) begin
+        if (rst) newest <= 0;
+        else if (history_we) newest <= history_addr;
+    end
 
     always_ff @(posedge clk) begin
         if (rst) begin

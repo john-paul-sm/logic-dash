@@ -19,9 +19,10 @@ module tb_frame_commit;
     wire [71:0] published = {state, endless, section, upcoming_section, player_x,
         dut.pos_q, velocity, cube_angle, dut.spin_div, dut.shuffle_state, dut.remaining_modes};
     wire [2:0] pending = {dut.action_pending, dut.restart_pending, dut.endless_pending};
-    wire [639:0] history_words;
-    for (genvar i = 0; i < 64; i++) begin : observe_history
-        assign history_words[10*i +: 10] = dut.history[i];
+    localparam int HISTORY_DEPTH = PLAYER_X / STEP_X + 1;
+    wire [10*HISTORY_DEPTH-1:0] history_words;
+    for (genvar i = 0; i < HISTORY_DEPTH; i++) begin : observe_history
+        assign history_words[10*i +: 10] = {dut.history[i], 2'b00};
     end
 
     logic [71:0] before_capture;
@@ -31,8 +32,10 @@ module tb_frame_commit;
     // the entire array after the edge. Uninitialized entries must stay intact.
     task automatic clock_edge(input int offset, input int write_addr = -1,
                               input logic [9:0] write_data = '0);
-        logic [639:0] expected_history;
+        logic [10*HISTORY_DEPTH-1:0] expected_history;
+        logic [5:0] expected_newest;
         @(posedge clk);
+        expected_newest = rst ? 6'd0 : (write_addr >= 0 ? 6'(write_addr) : dut.newest);
         expected_history = history_words;
         if (dut.history_we !== (write_addr >= 0))
             $fatal(1,"%s N+%0d history_we expected=%b got=%b",
@@ -44,8 +47,11 @@ module tb_frame_commit;
             expected_history[10*write_addr +: 10] = write_data;
         end
         #1;
+        if (dut.newest !== expected_newest)
+            $fatal(1,"%s N+%0d newest expected=%0d got=%0d", scenario, offset,
+                   expected_newest, dut.newest);
         if (history_words !== expected_history)
-            for (int i = 0; i < 64; i++)
+            for (int i = 0; i < HISTORY_DEPTH; i++)
                 if (history_words[10*i +: 10] !== expected_history[10*i +: 10])
                     $fatal(1,"%s N+%0d history[%0d] expected=%h got=%h", scenario, offset, i,
                            expected_history[10*i +: 10], history_words[10*i +: 10]);
@@ -233,7 +239,7 @@ module tb_frame_commit;
 
         scenario = "wave / restart with known history";
         start_wave();
-        if (dut.history[1] !== {1'b1, 9'd236})
+        if (history_words[10 +: 10] !== {1'b1, 9'd236})
             $fatal(1,"%s expected preserved climb at history[1], got %h",scenario,dut.history[1]);
 
         scenario = "wave / reset on dive COMMIT";
@@ -266,6 +272,8 @@ module tb_frame_commit;
     endtask
 
     initial begin
+        if (STEP_X != 4 || HISTORY_DEPTH > 64 || ENTRY_Q % 16 != 0)
+            $fatal(1,"Wave history needs four-pixel steps, six-bit addresses and aligned entry Y");
         @(negedge clk);
         check_commit_tap();
         $display("PASS commit tap");
