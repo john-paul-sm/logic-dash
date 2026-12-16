@@ -3,12 +3,18 @@
     "VERILOG_FILES": "dir::src/logic_dash_core.v",
     "CLOCK_PORT": "clk",
     "CLOCK_PERIOD": 39.69,
-    "PNR_SDC_FILE": "dir::src/sky130_core.sdc",
+    "PNR_SDC_FILE": "dir::src/repair.sdc",
     "SIGNOFF_SDC_FILE": "dir::src/sky130_core.sdc",
     "RUN_POST_GRT_DESIGN_REPAIR": true,
     "CTS_SINK_CLUSTERING_SIZE": 10,
-    "GRT_DESIGN_REPAIR_MAX_SLEW_PCT": 55,
-    "PL_RESIZER_HOLD_SLACK_MARGIN": 0.04,
+    "GRT_DESIGN_REPAIR_MAX_SLEW_PCT": 65,
+    "PL_RESIZER_HOLD_SLACK_MARGIN": 0.1,
     "DESIGN_REPAIR_MAX_WIRE_LENGTH": 100,
-    "GRT_DESIGN_REPAIR_MAX_WIRE_LENGTH": 100
+    "GRT_DESIGN_REPAIR_MAX_WIRE_LENGTH": 100,
+    "CTS_CLK_MAX_WIRE_LENGTH": 60,
+    "RUN_POST_GRT_RESIZER_TIMING": true,
+    "GRT_RESIZER_HOLD_SLACK_MARGIN": 0.12,
+    "EXTRA_EXCLUDED_CELLS": [
+        "sky130_fd_sc_hd__a2111oi_1"
+    ]
 }

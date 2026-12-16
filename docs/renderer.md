@@ -1,5 +1,7 @@
 # Pipelining the renderer
 
+The cycle-by-cycle comparison below covers the renderer. The [SKY130 implementation](sky130.md) also tests the encoded TMDS outputs and checks the electrical limits of the routed nets.
+
 The slowest setup path in the [Phase 2 build](wave-history.md) started at raster Y, went through the sprite body test and ended at the RGB register. The new design splits that work across three rising edges. A new coordinate enters on every edge.
 
 | Edge for pixel P | Work captured |

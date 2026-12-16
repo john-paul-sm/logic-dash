@@ -1,6 +1,6 @@
 # Logic Dash baseline and regression contract
 
-These results describe Phase 1. See [the shared level engine](level-engine.md) for the current five-bench suite and the delay between input capture and state commit.
+These results describe Phase 1. The current six-bench suite includes the frame-commit and production input checks. See [the shared level engine](level-engine.md) for the transaction schedule and [SKY130](sky130.md) for the separate post-route electrical checks.
 
 ## Reproduce the comparison
 

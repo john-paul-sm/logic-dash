@@ -22,12 +22,18 @@ fails=0
 base="$scratch/base"
 mkdir -p "$base/final"
 cp -r "$run/final/metrics.json" "$run/final/nl" "$base/final/"
+cp "$run/resolved.json" "$base/" || exit 2
 for d in "$run"/*-openroad-sta*; do
     rsync -a --exclude '*.sdf' --exclude '*.lib' --exclude 'sta.log' "$d" "$base/"
 done
+# The audit reads only the head of each post-route sta.log (about 16 MB each).
+for log in "$run/$post"/*/sta.log; do
+    c=$(basename "$(dirname "$log")")
+    head -n 200 "$log" > "$base/$post/$c/sta.log" || exit 2
+done
+mkdir -p "$scratch/src" || exit 2
+cp "$run/../../src/sky130_core.sdc" "$scratch/src/" || exit 2
 if [[ -n $sta ]]; then
-    mkdir -p "$scratch/src" || exit 2
-    cp "$run/../../src/sky130_core.sdc" "$scratch/src/" || exit 2
     cp -r "$run/final/spef" "$base/final/" || exit 2
     rsync -a --include 'interstage-*' --include 'manifest.json' --exclude '*' "$sta/" "$base/sta/" || exit 2
 fi
@@ -52,6 +58,35 @@ open(p, "w", encoding="utf-8").write("\n".join(rows))
 PY
 }
 
+# One extracted slew violation recorded consistently in metrics.json,
+# summary.rpt and checks.rpt: the default audit reports it, the strict one fails.
+consistent_slew() {
+    python3 - "$post" <<'PY'
+import json, sys
+c = "max_ss_100C_1v60"
+m = json.load(open("final/metrics.json"))
+m[f"design__max_slew_violation__count__corner:{c}"] = 1
+json.dump(m, open("final/metrics.json", "w"))
+p = f"{sys.argv[1]}/summary.rpt"
+rows = open(p, encoding="utf-8").read().split("\n")
+for i, r in enumerate(rows):
+    if r.startswith(f"│ {c}"):
+        cells = r.split("│")
+        cells[13] = " 1        "
+        rows[i] = "│".join(cells)
+open(p, "w", encoding="utf-8").write("\n".join(rows))
+p = f"{sys.argv[1]}/{c}/checks.rpt"
+t = open(p, encoding="utf-8").read()
+t = t.replace("max slew violation count 0\n", "max slew violation count 1\n", 1)
+i = t.index(" Corner ", t.index("report_check_types -max_slew -max_cap -max_fanout -violators"))
+i = t.index("\n", i) + 1
+t = t[:i] + ("\nmax slew\n\nPin                                        Limit        Slew       Slack\n"
+             + "-" * 72 + "\n_x_/Y                                    0.750000    0.760000   -0.010000 (VIOLATED)\n\n") + t[i:]
+open(p, "w", encoding="utf-8").write(t)
+PY
+}
+
+flags=()
 check() {  # name expected_status defect-command
     local name=$1 want=$2; shift 2
     local dir="$scratch/runs/$name"
@@ -59,7 +94,7 @@ check() {  # name expected_status defect-command
     cp -a "$base" "$dir" || exit 2
     (cd "$dir" && eval "$@") || { echo "Cannot apply defect $name"; exit 2; }
     local extra=(); [[ -d $dir/sta ]] && extra=(--sta-dir "$dir/sta")
-    python3 "$here/openlane_summary.py" "$dir" "${extra[@]}" > "$scratch/$name.log" 2>&1
+    python3 "$here/openlane_summary.py" "$dir" "${extra[@]}" "${flags[@]}" > "$scratch/$name.log" 2>&1
     local got=$?
     local verdict=ok
     if [[ $got != "$want" ]] || ! grep -q '^RESULT:' "$scratch/$name.log"; then
@@ -75,6 +110,7 @@ check() {  # name expected_status defect-command
              "($(grep -c 'checks.rpt: 3$' "$scratch/$name.old.log") show 3, $(grep -c 'checks.rpt: 0$' "$scratch/$name.old.log") show 0)" \
              "$(grep -q Traceback "$scratch/$name.old.log" && echo ', crashed with a traceback')"
     fi
+    rm -rf "$dir"  # each copy holds the netlist and SPEF; keep scratch usage to one case at a time
 }
 
 check intact 0 true
@@ -92,6 +128,14 @@ check extra_corner 1 "sed -i '/^│ nom_tt/{p;s/nom_tt/bogus/;}' $post/summary.r
 check mislabeled_hold 2 "sed -i 's/Path Type: min/Path Type: max/' $post/min_ff_n40C_1v95/min.rpt"
 check listed_hold_violation 1 "if [[ -d sta ]]; then mv sta unused; fi; sed -i '/endless_button.sync_ff\\[0\\]/,/slack (MET)/s/slack (MET)/slack (VIOLATED)/' $post/min_ff_n40C_1v95/min.rpt"
 check corrupt_total 1 "sed -i -E 's/^(Total +)[^ ]+/\\10.333/' $post/max_ss_100C_1v60/power.rpt"
+check sdc_wrong_file 1 "sed -i \"s#^Reading design constraints file at '[^']*'#Reading design constraints file at '/design/src/repair.sdc'#\" $post/max_ff_n40C_1v95/sta.log"
+check sdc_record_missing 2 "sed -i '/^Reading design constraints file at/d' $post/nom_tt_025C_1v80/sta.log"
+check slew_reported 0 consistent_slew
+flags=(--require-electrical)
+check strict_intact 0 true
+check strict_slew 1 consistent_slew
+check strict_metric_missing 2 "python3 -c \"import json;p='final/metrics.json';m=json.load(open(p));m.pop('design__max_fanout_violation__count__corner:nom_tt_025C_1v80');json.dump(m,open(p,'w'))\""
+flags=()
 if [[ -n $sta ]]; then
     # Model a bad tool output that was already present when hashes were recorded.
     refresh_log() {
@@ -111,6 +155,26 @@ PY
     check sta_unexpected_warning 2 "echo 'Warning: logic_dash_core.max.spef line 9, net foo not found.' >> sta/interstage-max_ss_100C_1v60.log && refresh_log max_ss_100C_1v60"
     check sta_duplicate_path 2 "sed -n '/^Startpoint:/,\$p' sta/interstage-min_ff_n40C_1v95.log > duplicate && cat duplicate >> sta/interstage-min_ff_n40C_1v95.log && refresh_log min_ff_n40C_1v95"
     check sta_violated 1 "sed -i 's/slack (MET)/slack (VIOLATED)/' sta/interstage-min_ff_n40C_1v95.log && refresh_log min_ff_n40C_1v95"
+    if grep -q report_check_types "$sta/interstage-max_ss_100C_1v60.tcl"; then
+        check sta_drc_record_missing 2 "sed -i '/^max slew\$/,/^\$/d' sta/interstage-max_ss_100C_1v60.log && refresh_log max_ss_100C_1v60"
+        rst_violation() {
+            python3 - <<'PY'
+import re
+p = "sta/interstage-max_ff_n40C_1v95.log"
+t = open(p).read()
+i = t.index("Startpoint: rst ")
+open(p, "w").write(t[:i] + re.sub(r"-?\d+\.\d+(\s+slack) \(MET\)", r"-0.100000\1 (VIOLATED)", t[i:], count=1))
+PY
+        }
+        check sta_rst_hold_violated 1 "rst_violation && refresh_log max_ff_n40C_1v95"
+    fi
+fi
+# Cases that edit the shared signoff SDC copy run last.
+check sdc_limit_missing_reported 0 "if [[ -d sta ]]; then mv sta unused; fi; sed -i '/^set_max_transition/d' ../../src/sky130_core.sdc"
+flags=(--require-electrical)
+check strict_sdc_limit_missing 2 "if [[ -d sta ]]; then mv sta unused; fi; sed -i '/^set_max_transition/d' ../../src/sky130_core.sdc"
+flags=()
+if [[ -n $sta ]]; then
     check sta_stale_sdc 2 "echo '# stale' >> ../../src/sky130_core.sdc"
 fi
 

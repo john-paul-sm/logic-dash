@@ -2,7 +2,7 @@
 
 A sidescrolling platformer inspired by Geometry Dash for the PYNQ-Z2 FPGA with HDMI output.
 
-I also took the game from SystemVerilog through place and route on SKY130. The part I found most interesting was seeing [what happened to a failing hold path after clock tree synthesis](docs/sky130.md). The FPGA build generates a bitstream. I still need to check HDMI and the buttons on the board.
+I also took the game from SystemVerilog through place and route on SKY130. The part I found most interesting was seeing [what happened to a failing hold path after clock tree synthesis](docs/sky130.md). The [routed core](docs/sky130.md) passed timing, slew, capacitance and fanout checks at all nine extracted corners, using placeholder I/O timing because it isn't connected to pads yet. The FPGA build generates a bitstream. I still need to check HDMI and the buttons on the board.
 
 I was inspired to create this project after seeing other people get games such as Pong, Flappy Bird, and Clue running on their FPGAs. Since I also love video games, I wanted to give it a try. I used to play Geometry Dash a lot when I was much younger (and I'm still pretty tapped in with the game news), so I figured it'd be a pretty straightforward game to implement since you only need one button to play.
 

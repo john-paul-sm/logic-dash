@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Audit one OpenLane 2 run of logic_dash_core.
 
-Usage: python3 scripts/openlane_summary.py RUN_DIR [--sta-dir DIR [--run-sta]]
+Usage: python3 scripts/openlane_summary.py RUN_DIR [--sta-dir DIR [--run-sta]] [--require-electrical]
 
 RUN_DIR holds final/ and the numbered step folders. The audit never treats a
 missing, empty or unparsable report as zero. It requires the nine extracted
@@ -12,7 +12,12 @@ Endless synchronizer stage-0 to stage-1 path. When --sta-dir is given, that
 path is also timed directly in every corner with OpenSTA, using the routed
 netlist, the matching SPEF, the signoff SDC and a propagated clock (--run-sta
 runs OpenSTA in the OpenLane image into a new directory; without it, existing
-logs are verified against the original inputs, including the local PDK).
+logs are verified against the original inputs, including the local PDK). New
+targeted runs also report each corner's worst slew, capacitance and fanout
+margin and the worst hold path from the rst input. The audit confirms from each
+corner's sta.log that post-route STA read resolved.json's SIGNOFF_SDC_FILE.
+--require-electrical fails on any extracted slew, capacitance or fanout
+violation and requires the signoff SDC to set max transition and max fanout.
 
 Exit status: 0 all evidence present and all gates pass, 1 a gate failed or an
 unexpected result appeared, 2 evidence was missing or malformed.
@@ -284,6 +289,49 @@ def parse_power(a, corner):
     return dict(zip(("internal", "switching", "leakage", "total"), vals))
 
 
+def signoff_sdc(a, strict):
+    """Check that post-route STA read the signoff SDC in every corner and print
+    its design-rule limits. Returns the PnR SDC named in resolved.json."""
+    t = a.text("resolved.json")
+    try:
+        cfg = json.loads(t) if t else {}
+    except json.JSONDecodeError as e:
+        a.miss(f"resolved.json is not valid JSON ({e})")
+        cfg = {}
+    sign, pnr = cfg.get("SIGNOFF_SDC_FILE"), cfg.get("PNR_SDC_FILE")
+    print(f"  SIGNOFF_SDC_FILE {sign}; PNR_SDC_FILE {pnr}")
+    if not (isinstance(sign, str) and sign.startswith("/design/")):
+        a.miss(f"resolved.json SIGNOFF_SDC_FILE is {sign!r}")
+        return pnr
+    for c in CORNERS:
+        p = a.path(STA_POST, c, "sta.log")
+        if not os.path.isfile(p):
+            a.miss(f"{STA_POST}/{c}/sta.log does not exist")
+            continue
+        with open(p, encoding="utf-8", errors="replace") as f:
+            head = "".join(line for _, line in zip(range(200), f))
+        read = re.findall(r"^Reading design constraints file at '([^']+)'", head, re.M)
+        if not read:
+            a.miss(f"{STA_POST}/{c}/sta.log does not record which SDC it read")
+        elif read != [sign]:
+            a.fail(f"{c}: post-route STA read {read}, not the signoff SDC {sign}")
+    host = a.path("..", "..", sign[len("/design/"):])
+    if os.path.realpath(host) != os.path.realpath(a.path("..", "..", "src", "sky130_core.sdc")):
+        a.fail(f"signoff SDC {sign} is not src/sky130_core.sdc, which the targeted STA reads")
+    if not os.path.isfile(host):
+        a.miss(f"signoff SDC {host} does not exist")
+        return pnr
+    s = open(host, encoding="utf-8", errors="replace").read()
+    lim = {}
+    for k in ("max_transition", "max_fanout", "max_capacitance"):
+        m = re.search(rf"^set_{k}\s+(\S+)\s+\[current_design\]", s, re.M)
+        lim[k] = num(m.group(1)) if m else None
+    print(f"  design-rule limits set by the signoff SDC: {lim} (None = library limit only)")
+    if strict and (lim["max_transition"] is None or lim["max_fanout"] is None):
+        a.miss("signoff SDC sets no max transition or max fanout; --require-electrical needs both")
+    return pnr
+
+
 def path_blocks(text):
     return [b for b in re.split(r"\n(?=Startpoint: )", text) if b.startswith("Startpoint: ")]
 
@@ -327,7 +375,10 @@ set_propagated_clock [all_clocks]
 report_parasitic_annotation -report_unannotated
 report_checks -path_delay min -from {s0}/CLK -to {s1}/D -digits 6 -fields {{slew cap}}
 report_checks -path_delay max -from {s0}/CLK -to {s1}/D -digits 6
+report_check_types -max_slew -max_capacitance -max_fanout -digits 6
+report_checks -path_delay min -from [get_ports rst] -digits 6
 """
+DRC_KINDS = (("slew", "max slew"), ("cap", "max capacitance"), ("fanout", "max fanout"))
 
 
 def sha256(path):
@@ -424,6 +475,23 @@ def parse_sta(a, sta_dir, s0, s1, unannotated, pdk):
         if set(found) != {"min", "max"}:
             a.miss(f"targeted STA log for {c} lacks the min and max {s0} -> {s1} paths")
             continue
+        tcl = open(os.path.join(sta_dir, f"interstage-{c}.tcl")).read()
+        if "report_check_types" in tcl:  # absent from targeted runs made before this check existed
+            drc = {}
+            for k, name in DRC_KINDS:
+                m = re.search(rf"^{name}\n\n[^\n]*\n-+\n(\S+)\s+(\S+)\s+(\S+)\s+(\S+) \((MET|VIOLATED)\)$",
+                              t, re.M)
+                vals = [num(v) for v in m.groups()[1:4]] if m else [None]
+                if None in vals:
+                    a.miss(f"targeted STA log for {c} has no parsable '{name}' worst-pin line")
+                    continue
+                drc[k] = (m.group(1), *vals)
+            rst = [b for b in blocks if b.startswith("Startpoint: rst ")]
+            m = re.search(r"^\s*(-?\d+\.\d+)\s+slack \((MET|VIOLATED)\)", rst[0], re.M) if len(rst) == 1 else None
+            if m is None or not re.search(r"^Path Type: min$", rst[0], re.M):
+                a.miss(f"targeted STA log for {c} lacks exactly one min path from rst")
+                continue
+            found["drc"], found["rst"] = drc, float(m.group(1))
         out[c] = found
     return out
 
@@ -434,6 +502,8 @@ def main():
     ap.add_argument("run")
     ap.add_argument("--sta-dir")
     ap.add_argument("--run-sta", action="store_true")
+    ap.add_argument("--require-electrical", action="store_true",
+                    help="Fail on any extracted slew, capacitance or fanout violation")
     ap.add_argument("--pdk", default=os.environ.get("PDK_ROOT") or os.path.expanduser("~/.local/share/logic-dash-eda/pdk"))
     args = ap.parse_args()
     if args.run_sta and not args.sta_dir:
@@ -470,6 +540,9 @@ def main():
             return None
         return v
 
+    print("\n== Constraints")
+    pnr_sdc = signoff_sdc(a, args.require_electrical)
+
     nl = audit_netlist(a)
     exp_unc = nl["expected_unconstrained"] if nl and len(nl["expected_unconstrained"]) == 3 else None
     summ = parse_summary_rpt(a)
@@ -501,6 +574,8 @@ def main():
                        ("fanout", "design__max_fanout_violation__count")):
             if ck in chk and g[mk] is not None and chk[ck] != g[mk]:
                 a.fail(f"{c}: checks.rpt {ck} count {chk[ck]} disagrees with metrics.json {g[mk]}")
+            if args.require_electrical and g[mk]:
+                a.fail(f"{c}: {g[mk]} {ck} violations")
         def f(v, fmt):
             return format(v, fmt) if v is not None else "?"
         unc = len(chk["unconstrained"]) if "unconstrained" in chk else None
@@ -552,6 +627,8 @@ def main():
         a.miss("stage-0/stage-1 instances unknown; path not checked")
     else:
         s0, s1, _ = path
+        print(f"  (steps before {STA_POST} time the design with the PnR SDC {pnr_sdc}; "
+              f"{STA_POST} and the targeted STA use the signoff SDC)")
         steps = sorted(d for d in os.listdir(a.run) if re.match(r"\d+-openroad-sta", d))
         reports = []
         for d in steps:
@@ -583,6 +660,23 @@ def main():
                     a.fail(f"{c}: targeted hold slack {direct[c]['min']} differs from min.rpt {lr[0]}")
                 if direct[c]["min"] < 0 or direct[c]["max"] < 0:
                     a.fail(f"{c}: interstage path violates")
+            print("  targeted OpenSTA worst design-rule margins (pin, limit, value, slack) and rst-input hold slack:")
+            for c in CORNERS:
+                if c not in direct:
+                    continue
+                if "drc" not in direct[c]:
+                    print(f"    {c:18} not recorded in this STA directory")
+                    continue
+                parts = []
+                for k, _ in DRC_KINDS:
+                    if k in direct[c]["drc"]:
+                        pin, lim, val, sl = direct[c]["drc"][k]
+                        parts.append(f"{k} {pin} {lim:g} {val:.6f} {sl:+.6f}")
+                        if sl < 0 and args.require_electrical:
+                            a.fail(f"{c}: targeted STA {k} slack {sl} at {pin}")
+                print(f"    {c:18} {'; '.join(parts)}; rst hold {direct[c]['rst']:+.6f}")
+                if direct[c]["rst"] < 0:
+                    a.fail(f"{c}: hold from rst violates ({direct[c]['rst']} ns)")
         else:
             for c in CORNERS:
                 if listed[c] is None:
@@ -595,8 +689,9 @@ def main():
     if a.failed:
         print(f"RESULT: FAIL ({len(a.failed)} failed checks)")
         return 1
-    print("RESULT: PASS (all evidence present; setup/hold, DRC, LVS, antenna, XOR, PDN and endpoint checks pass;"
-          " max slew/cap/fanout counts are reported above and not gated)")
+    electrical = "passed" if args.require_electrical else "reported only"
+    print("RESULT: PASS (setup/hold, DRC, LVS, antenna, XOR, PDN and endpoint checks passed, "
+          f"max slew/cap/fanout {electrical})")
     return 0
 
 

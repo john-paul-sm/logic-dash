@@ -1,5 +1,7 @@
 # Sharing the level between rendering and collision
 
+This page records the Phase 4 architecture and comparison. The [routed SKY130 results](sky130.md) cover the full portable core, including this scheduler.
+
 The board needs a terrain sample every visible pixel. The game needs three samples per move, once per frame. The raster leaves 45 × 800 = 36,000 pixel clocks for vertical blanking. The [game controller](../rtl/game/dash_game.sv) uses three of those slots to read the same [level ROM](../rtl/game/dash_level.sv) that supplies the renderer.
 
 ## Memory layout

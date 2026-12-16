@@ -2,7 +2,9 @@
 # SKY130A HD physical implementation of logic_dash_core with OpenLane 2 (Classic
 # flow). Run with bash in WSL2 from anywhere: bash scripts/openlane_core.sh TAG
 # Each run uses a new work directory on the WSL filesystem. Copy it into build/
-# afterwards for evidence. The checkout SDC drives both PnR and signoff.
+# afterwards for evidence. Signoff STA reads the checkout SDC unchanged. PnR
+# repair reads repair.sdc, the same SDC with the rst input made 0.15 ns earlier,
+# so hold repair leaves margin on the reset input.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 tag=${1:?Usage: bash scripts/openlane_core.sh RUN_TAG}
@@ -19,10 +21,12 @@ sources=(rtl/game/dash_pkg.sv rtl/game/dash_level.sv rtl/game/dash_game.sv
 mkdir -p "$work/src"
 sv2v "${sources[@]}" > "$work/src/logic_dash_core.v"
 cp constraints/sky130_core.sdc "$work/src/sky130_core.sdc"
+cp "$work/src/sky130_core.sdc" "$work/src/repair.sdc"
+echo 'set_input_delay -min -0.15 -clock clk [get_ports rst]' >> "$work/src/repair.sdc"
 cp openlane/config.json "$work/config.json"
 {
     sha256sum "${sources[@]}" constraints/sky130_core.sdc openlane/config.json scripts/openlane_core.sh
-    (cd "$work" && sha256sum src/logic_dash_core.v src/sky130_core.sdc config.json)
+    (cd "$work" && sha256sum src/repair.sdc src/logic_dash_core.v src/sky130_core.sdc config.json)
 } > "$work/inputs.sha256"
 {
     echo "sv2v $(sv2v --numeric-version)"

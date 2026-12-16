@@ -1,5 +1,7 @@
 # How much hardware does the wave trail take?
 
+The table below measures the original storage refactor. The [physical implementation](sky130.md) includes the 41-entry ring and checks the routed design for antenna, slew and fanout violations.
+
 The wave moves four pixels horizontally and four vertically per update. The original ring in this comparison stored a nine-bit endpoint and one direction bit in each of 64 entries. Its low address bits wrapped every 256 pixels.
 
 Today's [dash_game.sv](../rtl/game/dash_game.sv) keeps 41 endpoints including both ends of the 160-pixel span. Starting at Y=240 and moving by ±4 leaves the two low Y bits zero. Seven height bits and one direction bit per entry take 328 bits. The new pointer wraps at row 40. Compared with the earlier portable core under the same SKY130 cell exclusions, this reduced mapped area from 67,482 to 56,029 µm². On the FPGA, total LUTs grew by 42 while memory LUTs fell by two.
