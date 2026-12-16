@@ -36,6 +36,28 @@ module tb_gate_tmds;
 
     logic_dash_core     gl  (.clk(clk), .rst(rst), .btn(btn), .tmds(tmds_gl));
     logic_dash_core_rtl rtl (.clk(clk), .rst(rst), .btn(btn), .tmds(tmds_rtl));
+`ifdef GATE_SDF
+    initial $sdf_annotate("core.sdf", gl);
+    realtime last_edge;
+    integer delayed_events = 0;
+    integer delayed_cycles [0:2];
+    // Count a settled, known symbol change at most once per lane per clock.
+    for (genvar lane = 0; lane < 3; lane = lane + 1) begin : delay_check
+        wire [9:0] symbol = tmds_gl[10*lane +: 10];
+        reg [9:0] previous;
+        realtime last_change;
+        initial delayed_cycles[lane] = 0;
+        always @(posedge clk) previous = symbol;
+        always @(symbol) last_change = $realtime;
+        always @(negedge clk)
+            if (!rst && last_change > last_edge && symbol != previous &&
+                ^symbol !== 1'bx && ^previous !== 1'bx)
+                delayed_cycles[lane] = delayed_cycles[lane] + 1;
+    end
+    always @(posedge clk) last_edge = $realtime;
+    always @(tmds_gl)
+        if (!rst && $realtime > last_edge) delayed_events = delayed_events + 1;
+`endif
 
     always #(PERIOD / 2) clk = ~clk;
 
@@ -180,6 +202,15 @@ module tb_gate_tmds;
 
     task finish;
         begin
+`ifdef GATE_SDF
+            $display("tb_gate_tmds: delayed gate events %0d", delayed_events);
+            $display("tb_gate_tmds: delayed cycles B/G/R %0d %0d %0d",
+                     delayed_cycles[0], delayed_cycles[1], delayed_cycles[2]);
+            if (delayed_cycles[0] < 3 || delayed_cycles[1] < 3 || delayed_cycles[2] < 3) begin
+                $display("GATE-LEVEL FAIL: no delayed TMDS activity across three cycles on every lane");
+                `TB_EXIT(1);
+            end
+`endif
             $display("tb_gate_tmds: compared %0d cycles (1..%0d) x 30 bits; last rtl x=%0d y=%0d",
                      compared, cycle, rtl.timing.x, rtl.timing.y);
             $display("tb_gate_tmds: blue symbols ctrl00 %0d ctrl01 %0d ctrl10 %0d ctrl11 %0d data %0d; %0d line starts, %0d with data",
